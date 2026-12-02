@@ -147,8 +147,14 @@ def resolve_alias(alias: str) -> str:
         key, _, value = line.partition(" ")
         if key in ("hostname", "port", "proxyjump", "proxycommand"):
             values[key] = value.strip()
-    jump = values.get("proxyjump") or values.get("proxycommand") or ""
+    jump = normalize_jump(values.get("proxyjump") or values.get("proxycommand") or "")
     return f"{values.get('hostname', alias)}:{values.get('port', '22')}" + (f" via {jump}" if jump else "")
+
+
+def normalize_jump(jump: str) -> str:
+    """A jump host without its login names: two aliases that reach one machine through one jump host with
+    different users are one machine (seen 2026-12-02: GIST_900_2080Ti_7 and GIST_900_2080Ti_7_yerim)."""
+    return re.sub(r"[\w.-]+@", "", jump).strip()
 
 
 def probe_gpus(alias: str) -> dict[str, Any]:

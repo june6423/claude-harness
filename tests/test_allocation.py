@@ -69,6 +69,12 @@ class AllocationTest(unittest.TestCase):
         self.assertEqual(len(table["servers"]["A100_8"]["gpus"]), 8)
         self.assertEqual(table["servers"]["proxy-server"]["status"], "no-gpu")
 
+    def test_jump_hosts_with_other_login_names_are_one_machine(self):
+        a = allocation.normalize_jump("ssh -p 28345 -W %h:%p vision@203.0.113.40")
+        b = allocation.normalize_jump("ssh -p 28345 -W %h:%p yerim@203.0.113.40")
+        self.assertEqual(a, b)
+        self.assertEqual(allocation.normalize_jump("user@jump.example:2222"), "jump.example:2222")
+
     def test_sync_keeps_assignments_and_marks_what_is_gone(self):
         self.register()
         self.sync()

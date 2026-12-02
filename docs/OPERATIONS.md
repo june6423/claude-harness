@@ -109,20 +109,36 @@ bin/harness tower fork dt3     # DT2의 worklog와 요약을 복사해 DT3를 �
 - 멈춘 Tower를 daemon이 되살릴 때는 Remote Control도 함께 돌아옵니다.
 - 설정을 바꾼 뒤에는 그 Tower를 `bin/harness tower restart <tower> --resume <세션 ID 앞부분>`으로 다시 시작해야 켜집니다. attach 중이던 연결은 끊깁니다.
 
-## 2.6 별도의 임시 사이클 (dt_tmp, et_tmp, vt_tmp)
+## 2.6 다른 연구 주제의 사이클 (DeGLAD: dt_deglad, et_deglad, vt_deglad)
 
-다른 작업을 본 사이클과 섞지 않고 잠시 진행할 때 씁니다. 두 번째 데이터 경로가 곧 두 번째 사이클입니다. 기록, 작업 로그, PROJECT_STATE, config, executor daemon이 모두 따로입니다. 세션 이름만 `config.json`의 `towers.name_suffix`(예: `_tmp`)가 붙어 `dt_tmp`, `et_tmp`, `vt_tmp`가 됩니다. 두 사이클의 Tower는 서로 메시지를 보낼 수 없습니다(hook이 막습니다).
+다른 연구를 본 사이클과 섞지 않고 진행할 때 씁니다. 두 번째 데이터 경로가 곧 두 번째 사이클입니다. 기록, 작업 로그, PROJECT_STATE, config, executor daemon이 모두 따로입니다. 세션 이름에는 `config.json`의 `towers.name_suffix`(`_deglad`)가 붙습니다. 두 사이클의 Tower는 서로 메시지를 보낼 수 없습니다(hook이 막습니다). 2026-12-02에 tmp 사이클을 DeGLAD 사이클로 이름을 바꾸고 닫았습니다(각 Tower의 요약은 `worklog/<tower>-summary.md`).
 
 ```bash
-T=~/harness-data/faculty-opsd-tmp
-bin/harness --data-root $T tower status                 # 세션과 Remote Control 링크
-claude attach dt_tmp                                     # 이름으로 attach
-bin/harness --data-root $T tower restart dt --resume <ID>   # Tower 이름은 dt, 세션 이름은 dt_tmp
-bin/harness --data-root $T tower stop dt
-setsid nohup bin/harness --data-root $T executor watch >> $T/runtime/logs/executor-daemon.log 2>&1 < /dev/null &
+T=~/harness-data/faculty-opsd-deglad
+systemctl --user enable --now harness-executor-deglad      # 다시 열 때: daemon
+bin/harness --data-root $T tower start dt                  # 세션 이름은 dt_deglad, 요약에서 이어 감
+bin/harness --data-root $T tower status
+bin/harness --data-root $T tower stop dt                   # 닫을 때: Tower 세 개 stop
+systemctl --user disable --now harness-executor-deglad     # 그리고 daemon 끄기
 ```
 
-서버는 공유하므로 임시 사이클은 서버에서 자기 checkout(`harness-tmp/<repo>`)만 씁니다. GPU는 공유됩니다. 임시 사이클을 끝낼 때는 Tower 세 개를 stop하고 그 daemon을 PID로 종료하면 됩니다. 데이터 경로는 남겨 두어도 됩니다.
+서버는 공유하므로 이 사이클은 서버에서 자기 checkout(`harness-tmp/<repo>`, 이름은 이전 그대로)만 씁니다.
+
+## 2.6.1 GPU 할당표 (2026-12-02부터)
+
+모든 프로젝트와 사이클이 함께 쓰는 GPU 할당표가 `~/harness-data/allocation.json`에 있습니다. 서버 목록은 `~/.ssh/config`에서 만들며, 같은 서버를 가리키는 별명은 하나로 묶습니다.
+
+```bash
+bin/harness alloc sync                              # ~/.ssh/config로 서버 목록과 GPU를 다시 읽기
+bin/harness alloc show                              # 서버별 사용 가능 여부, GPU별 점유 사이클
+bin/harness alloc set POSTECH_700_A100_8 0,1 --cycle vad/s1     # GPU 배정
+bin/harness alloc free POSTECH_700_A100_8 0,1                   # 배정 해제
+bin/harness alloc server POSTECH_700_A100_8 --available no      # 서버(또는 GPU 지정 시 GPU) 사용 불가 표시
+bin/harness alloc server b200 --exclusive vad/main               # 서버 전체를 한 사이클에 예약
+bin/harness registry show                           # 데이터 경로 등록부(프로젝트, 사이클, 검사 모드)
+```
+
+원격 작업은 자기 사이클에 배정된 GPU만 쓸 수 있습니다. 검사 모드가 `warn`이면 기록만 하고 실행은 막지 않으며, `enforce`이면 거부합니다. GPU를 지정하지 않은 작업은 서버 전체를 쓸 수 있으므로, 그 서버가 자기 사이클에 예약돼 있을 때만 통과합니다.
 
 ## 2.7 2026-11-02 검토 뒤 달라진 운영
 

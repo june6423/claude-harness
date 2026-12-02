@@ -185,6 +185,8 @@ Then talk to DT. The full installation guide is `docs/SETUP.md`, and the researc
 | `handover <tower> <draft>` | Write a handover and request a fresh session |
 | `drafts prune <tower> [--dry-run]` | Clean old scratch drafts now |
 | `archive search <words>` | Search the archive and the record bodies |
+| `registry show \| add` | The data roots: project, hub or cycle, allocation check mode |
+| `alloc sync \| show \| set \| free \| server` | The GPU allocation table of the servers in `~/.ssh/config` |
 | `tower start \| restart \| stop \| status \| fork` | Manage tower sessions |
 
 ## Tests

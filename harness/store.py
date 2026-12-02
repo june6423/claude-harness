@@ -144,6 +144,7 @@ class Store:
             raise RecordError(f"not a data root: {self.root}")
         self.journal_path = self.root / "journal.jsonl"
         self.messages_path = self.root / "messages.jsonl"
+        self.warnings: list[str] = []  # allocation problems in "warn" mode of the last check (D35)
 
     # Reading
 
@@ -380,6 +381,7 @@ class Store:
                                   "VT gives the procedure part alone to a blind reviewer (DT rule 76)")
         elif kind == "task":
             self._check_task(fields, resolve, errors)
+            self._check_allocation(fields, errors)
         elif kind == "result":
             resolve(fields["task"], "task")
         elif kind == "report":
@@ -420,6 +422,23 @@ class Store:
                 end = next((j for j in range(index + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
                 return "\n".join(lines[index + 1:end]).strip()
         return None
+
+    def _check_allocation(self, fields: dict[str, Any], errors: list[str]) -> None:
+        """The GPU allocation table (D35): a run task uses only an available server and the GPUs of its
+        cycle. Mode 'enforce' refuses the task, mode 'warn' keeps the problems in self.warnings and the
+        journal, mode 'off' (an unregistered root) checks nothing."""
+        from . import allocation
+        self.warnings = []
+        mode, problems = allocation.check_task(self.root, self.config(), fields)
+        if not problems:
+            return
+        if mode == "enforce":
+            errors.extend(f"allocation: {p}" for p in problems)
+        else:
+            self.warnings = [f"allocation warning: {p}" for p in problems]
+            journal.append(self.journal_path, {"actor": "HARNESS", "event": "ALLOCATION_WARNING",
+                                               "experiment_id": fields.get("experiment_id"),
+                                               "server": fields.get("server"), "problems": problems})
 
     def _check_correction(self, fields: dict[str, Any], body: str, latest: Record, errors: list[str]) -> None:
         """A correction revision (researcher decision 2026-11-03) fixes DT's own text: a sign error, an

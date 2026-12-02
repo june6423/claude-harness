@@ -350,7 +350,7 @@ class Worker:
             elif mode == "run":
                 self.run_container()
             else:
-                raise Rejected(f"mode {mode} is not implemented in Phase 1")
+                raise Rejected(f"mode {mode} is not implemented")
         except Rejected as rejection:
             self.publish_result(outcome="REJECTED", message=str(rejection))
         except Exception as error:  # record any other failure; never leave a claim without a result
@@ -375,6 +375,8 @@ class Worker:
             self.store.check_references("task", fields)
         except RecordError as error:
             raise Rejected(f"authorization failed: {error}") from None
+        for warning in self.store.warnings:
+            print(f"{utc()} {self.task_id} {warning}", flush=True)
         if self.server_config is None:
             raise Rejected(f"server {self.task['server']!r} is not in config.json")
         try:
@@ -529,13 +531,18 @@ class Worker:
             f'{command} > "$D/stdout" 2> "$D/stderr"; code=$?; '
             'echo $code > "$D/exit_code.tmp"; mv "$D/exit_code.tmp" "$D/exit_code"'
         )
-        env = " ".join(f"-e {q(f'{k}={v}')}" for k, v in self.task["env"].items())
+        run_env = dict(self.task["env"])
+        from . import allocation
+        allowed = allocation.allowed_gpus(self.store.root, self.store.config(), self.task)
+        if allowed is not None:  # a script that selects GPUs at run time selects among these (D35)
+            run_env["HARNESS_ALLOWED_GPUS"] = ",".join(allowed)
+        env = " ".join(f"-e {q(f'{k}={v}')}" for k, v in run_env.items())
         prepare = self.shell(self.docker(container, f"test ! -e {q(directory)}"), timeout=60)
         if prepare.code != 0:
             raise Rejected(f"run directory {directory} already exists in the container")
         if self.runtime_kind == "direct":
             # The SSH session must return at once: detach the wrapper from all three standard streams.
-            variables = " ".join(q(f"{k}={v}") for k, v in self.task["env"].items())
+            variables = " ".join(q(f"{k}={v}") for k, v in run_env.items())
             # The braces matter: "a && b &" puts the whole list in a background subshell that keeps
             # the caller's stdout open, so ssh (or a local caller) waits for the run to end.
             done = self.shell(f"cd {q(workdir)} && {{ env {variables} setsid nohup bash -c {q(wrapper)} "

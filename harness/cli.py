@@ -28,6 +28,8 @@ def cmd_publish(args) -> int:
     store = Store(find_data_root(args.data_root))
     text = Path(args.file).read_text(encoding="utf-8")
     record = store.publish(args.kind, text, args.actor, dry_run=args.dry_run)
+    for warning in store.warnings:
+        print(warning, file=sys.stderr)
     print(f"VALID: would publish {record.record_id}" if args.dry_run else record.ref)
     return 0
 
@@ -330,6 +332,80 @@ def archive_worklog(root: Path, tower: str, stamp: str) -> Path | None:
     return target
 
 
+def _alloc_base(args) -> Path:
+    from . import allocation
+    return allocation.global_dir(find_data_root(args.data_root))
+
+
+def cmd_registry(args) -> int:
+    """The data-root registry (D35): each data root, its project, kind, cycle, and allocation check mode."""
+    from . import allocation
+    base = _alloc_base(args)
+    try:
+        if args.action == "add":
+            kinds = [k for k in args.kinds.split(",") if k]
+            entry = allocation.register(base, args.name, args.path, args.project, args.cycle, kinds,
+                                        args.allocation, args.actor)
+            print(json.dumps({args.name: entry}, ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps(allocation.load_registry(base), ensure_ascii=False, indent=2))
+    except allocation.AllocationError as error:
+        raise RecordError(str(error)) from None
+    return 0
+
+
+def _print_allocation(table: dict) -> None:
+    for key, server in sorted(table["servers"].items()):
+        flags = [server.get("status", "?")]
+        if not server.get("available", True):
+            flags.append("UNAVAILABLE")
+        if server.get("exclusive"):
+            flags.append(f"exclusive={server['exclusive']}")
+        aliases = [a for a in server.get("aliases", []) if a != key]
+        print(f"{key}{' (' + ', '.join(aliases) + ')' if aliases else ''}: {' '.join(flags)}")
+        for index, gpu in sorted(server["gpus"].items(), key=lambda kv: int(kv[0])):
+            state = [gpu.get("cycle") or "-"]
+            if not gpu.get("available", True):
+                state.append("UNAVAILABLE")
+            if gpu.get("status") == "absent":
+                state.append("absent")
+            print(f"  GPU {index} {gpu.get('name', '')}: {' '.join(state)}")
+
+
+def cmd_alloc(args) -> int:
+    """The GPU allocation table (D35). The server list comes from ~/.ssh/config at each sync."""
+    from . import allocation
+    base = _alloc_base(args)
+    try:
+        if args.action == "sync":
+            text = Path(args.ssh_config).expanduser().read_text(encoding="utf-8")
+            table = allocation.sync(base, text, prober=None if args.no_probe else allocation.probe_gpus,
+                                    actor=args.actor)
+            _print_allocation(table)
+        elif args.action == "show":
+            _print_allocation(allocation.load_allocation(base))
+        elif args.action in ("set", "free"):
+            if not args.server or not args.gpus:
+                raise RecordError(f"alloc {args.action} needs a server and GPUs (indices such as 0,1 or 'all')")
+            if args.action == "set" and not args.cycle:
+                raise RecordError("alloc set needs --cycle <project>/<cycle>")
+            done = allocation.assign(base, args.server, args.gpus, args.cycle if args.action == "set" else None,
+                                     args.actor)
+            print(f"{args.action}: {args.server} GPUs {', '.join(done)}" + (f" -> {args.cycle}" if args.action == "set" else ""))
+        elif args.action == "server":
+            if not args.server:
+                raise RecordError("alloc server needs a server")
+            available = None if args.available is None else args.available == "yes"
+            exclusive = "" if args.exclusive is None else (None if args.exclusive == "none" else args.exclusive)
+            allocation.set_server(base, args.server, args.actor, available=available, exclusive=exclusive,
+                                  gpu_spec=args.gpus)
+            _print_allocation({"servers": {k: v for k, v in allocation.load_allocation(base)["servers"].items()
+                                           if k == allocation.find_server(allocation.load_allocation(base), args.server)[0]}})
+    except allocation.AllocationError as error:
+        raise RecordError(str(error)) from None
+    return 0
+
+
 def cmd_archive(args) -> int:
     from .store import archive_search
     root = find_data_root(args.data_root)
@@ -475,6 +551,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keep-days", type=float, help="default: drafts.keep_days in config.json (7)")
     p.add_argument("--dry-run", action="store_true", help="print the files and delete nothing")
     p.set_defaults(func=cmd_drafts)
+
+    p = sub.add_parser("registry", help="the data-root registry: projects, hubs, cycles, allocation check modes")
+    p.add_argument("action", choices=("show", "add"))
+    p.add_argument("name", nargs="?", help="a short name of the data root, such as faculty-opsd")
+    p.add_argument("--path", help="the data root path")
+    p.add_argument("--project", help="the project code, such as vad")
+    p.add_argument("--cycle", help="the cycle name, such as main or s1 (a cycle root only)")
+    p.add_argument("--kinds", default="cycle", help="hub, cycle, or hub,cycle")
+    p.add_argument("--allocation", default="warn", choices=("off", "warn", "enforce"))
+    p.add_argument("--actor", default="RESEARCHER")
+    p.set_defaults(func=cmd_registry)
+
+    p = sub.add_parser("alloc", help="the GPU allocation table of the servers in ~/.ssh/config")
+    p.add_argument("action", choices=("sync", "show", "set", "free", "server"))
+    p.add_argument("server", nargs="?", help="a server name or any of its ssh aliases")
+    p.add_argument("gpus", nargs="?", help="GPU indices such as 0,1,2 or 'all'")
+    p.add_argument("--cycle", help="the occupying cycle, <project>/<cycle>")
+    p.add_argument("--available", choices=("yes", "no"), help="alloc server: the availability flag")
+    p.add_argument("--exclusive", help="alloc server: reserve the whole server for a cycle, or 'none'")
+    p.add_argument("--ssh-config", default="~/.ssh/config")
+    p.add_argument("--no-probe", action="store_true", help="alloc sync: do not ask the servers for their GPUs")
+    p.add_argument("--actor", default="RESEARCHER")
+    p.set_defaults(func=cmd_alloc)
 
     p = sub.add_parser("archive", help="search the archive and the record bodies by keywords (BM25)")
     p.add_argument("action", choices=("search",))

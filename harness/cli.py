@@ -453,6 +453,11 @@ def cmd_archive(args) -> int:
     from .store import archive_search
     root = find_data_root(args.data_root)
     hits = archive_search(root, " ".join(args.words), limit=args.limit)
+    if args.hub:  # a silo also searches its hub (the project archive and reports)
+        for other in tower.related_roots(root):
+            hits += [{**h, "path": f"{other.name}:{h['path']}"} for h in archive_search(other, " ".join(args.words),
+                                                                                       limit=args.limit)]
+        hits = sorted(hits, key=lambda h: -h["score"])[:args.limit]
     for hit in hits:
         print(f"{hit['score']:7.3f}  {hit['path']}#{hit['heading'] or '(top)'}\n         {hit['snippet']}")
     if not hits:
@@ -651,6 +656,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=("search",))
     p.add_argument("words", nargs="+", help="search words")
     p.add_argument("--limit", type=int, default=8)
+    p.add_argument("--hub", action="store_true", help="also search the related data roots (a silo: its hub)")
     p.set_defaults(func=cmd_archive)
 
     p = sub.add_parser("grants", help="list active standing grants")

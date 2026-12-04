@@ -181,6 +181,13 @@ def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path
     # A tower can call the CLI as bin/harness, ./bin/harness, or by its absolute path. Permission
     # rules and sandbox exclusions match command text, so each rule gets all three forms.
     permissions = settings["permissions"]
+    # Read access across the project (2026-12-04: dt_silo1 could not read the hub PROJECT_STATE or archive,
+    # which its inherited summary names). A silo tower reads its hub; dt_main and the forks read the silos.
+    # Writes stay in the own data root: the Edit allow rules and the sandbox allowWrite do not change.
+    directories = permissions.setdefault("additionalDirectories", [])
+    for path in related_roots(data_root):
+        if str(path) not in directories:
+            directories.append(str(path))
     for key in ("allow", "deny"):
         rules = []
         for rule in permissions.get(key, []):
@@ -200,6 +207,21 @@ def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path
 def settings_template(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path:
     role = fork_roles(data_root).get(tower)
     return repo / "settings" / ("roles" if role else "") / f"{role or tower}.json"
+
+
+def related_roots(data_root: Path) -> list[Path]:
+    """The other data roots of the project that the towers of data_root may read: for a silo its hub, for a
+    hub its silos."""
+    from . import allocation
+    entry = allocation.root_entry(data_root)
+    if not entry:
+        return []
+    roots = allocation.load_registry(allocation.global_dir(data_root))["roots"]
+    if entry.get("hub") and entry["hub"] in roots:
+        return [Path(roots[entry["hub"]]["path"])]
+    if "hub" in entry.get("kinds", []):
+        return [Path(e["path"]) for e in roots.values() if e.get("hub") == entry["name"]]
+    return []
 
 
 def agent_name(tower: str, data_root: Path) -> str:
@@ -231,7 +253,10 @@ def silo_section(tower: str, data_root: Path) -> str | None:
              + (f" and, from dt and vt only, to `{main}`" if tower in ("dt", "vt") else "")
              + ". The harness blocks a message to another silo or to another project.",
              "Use only the GPUs of this silo: run `bin/harness alloc show` to see them. The harness refuses a run "
-             "task on another GPU."]
+             "task on another GPU.",
+             f"The project narrative, the archive, and the reports are in the hub: `{hub_root}/state/PROJECT_STATE.md`, "
+             f"`{hub_root}/archive/INDEX.md`, and `{hub_root}/archive/reports/`. You can read them, but do not edit "
+             "them. Run `bin/harness archive search --hub <words>` to search this silo and the hub."]
     if prefix:
         lines.append(f"Push only branches that start with `{prefix}`. The harness refuses another branch.")
     if tower == "dt":

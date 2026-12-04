@@ -13,6 +13,8 @@
       "ToolSearch",
       "AskUserQuestion",
       "Bash(bin/harness root)",
+      "Bash(bin/harness registry show)",
+      "Bash(bin/harness alloc show)",
       "Bash(bin/harness show *)",
       "Bash(bin/harness list)",
       "Bash(bin/harness list *)",

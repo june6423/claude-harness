@@ -10,6 +10,7 @@ from unittest import mock
 
 from harness import allocation, silo, tower
 from harness.cli import main
+from harness.cli import main as main_cli
 from harness.records import RecordError
 from harness.store import init_data_root
 
@@ -136,6 +137,22 @@ class SiloTest(unittest.TestCase):
         main = json.loads(tower.render_settings("dt_main", self.hub).read_text())["permissions"]
         self.assertIn("Bash(bin/harness silo *)", main["allow"])
         self.assertFalse([r for r in main["allow"] if r.startswith("Bash(bin/harness publish")])
+
+    def test_silo_towers_read_the_hub_and_dt_main_reads_the_silos(self):
+        silo.init_silo(self.hub, 1, {"repo": self.sha})
+        s1 = silo.silo_root(self.hub, 1)
+        dt = json.loads(tower.render_settings("dt", s1).read_text())["permissions"]
+        self.assertEqual(dt["additionalDirectories"], [str(s1), str(self.hub)])
+        self.assertIn("Bash(bin/harness alloc show)", dt["allow"])
+        self.assertFalse([r for r in dt["allow"] if r.startswith(f"Edit(/{self.hub}/")])  # read, not write
+        main = json.loads(tower.render_settings("dt_main", self.hub).read_text())["permissions"]
+        self.assertIn(str(s1), main["additionalDirectories"])
+        self.assertIn(f"{self.hub}/archive/INDEX.md", tower.render_rules("dt", s1).read_text())
+        (self.hub / "archive" / "VLM-OLD-001.md").write_text("# VLM-OLD-001\n\n## Result\n\nThe teacher views helped.\n")
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            self.assertEqual(main_cli(["--data-root", str(s1), "archive", "search", "--hub", "teacher", "views"]), 0)
+        self.assertIn("vad:archive/VLM-OLD-001.md", out.getvalue())
 
     def test_open_and_close_forks(self):
         (self.hub / "worklog" / "dt_main-summary.md").write_text("Main summary.\n")

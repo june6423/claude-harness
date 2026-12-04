@@ -226,6 +226,16 @@ def cmd_git(args) -> int:
                                                      "--upload-pack", "--exec", "--repo")) \
                 or (args.verb == "push" and (word.startswith("+") or word.startswith(":"))):
             raise RecordError(f"argument {word!r} is not allowed")
+    prefix = match[0].get("experiment_branch_prefix")
+    if args.verb == "push" and Store(root).config().get("silo") and prefix:
+        # A silo pushes only its own branches (researcher decision 2026-12-02): <project>/s<N>/...
+        refs = [w for w in rest if not w.startswith("-")]
+        if not refs:
+            raise RecordError(f"name the branch to push. A silo pushes only branches that start with {prefix!r}")
+        for ref in refs:
+            target = ref.split(":", 1)[-1].removeprefix("refs/heads/")
+            if not target.startswith(prefix):
+                raise RecordError(f"branch {target!r} does not start with {prefix!r}, the prefix of this silo")
     command = ["git", "-C", str(repo), args.verb]
     if args.verb == "pull":
         command.append("--ff-only")
@@ -254,7 +264,7 @@ def cmd_handover(args) -> int:
     journal.append(Store(root).journal_path, {"actor": args.tower.upper(), "event": "HANDOVER",
                                                "worklog": str(worklog.relative_to(root))})
     rules = drafts.settings(Store(root).config())
-    if args.tower in rules["prune_towers"]:
+    if args.tower in rules["prune_towers"] or args.tower.startswith(tower.FORK_PREFIX):
         # After the worklog append: a draft that the new handover names stays.
         _prune_drafts(root, args.tower, float(rules["keep_days"]), keep=(Path(args.file),), actor=args.tower.upper())
     print(f"handover written to {worklog}. End your turn. The executor daemon starts a new session.")
@@ -335,6 +345,39 @@ def archive_worklog(root: Path, tower: str, stamp: str) -> Path | None:
 def _alloc_base(args) -> Path:
     from . import allocation
     return allocation.global_dir(find_data_root(args.data_root))
+
+
+def cmd_silo(args) -> int:
+    """Silos of the project hub (DESIGN §34): init, start, list, or a command in the data root of silo N."""
+    from . import silo
+    hub = find_data_root(args.data_root)
+    if args.target == "list":
+        for row in silo.list_silos(hub):
+            print(json.dumps(row, ensure_ascii=False))
+        return 0
+    if args.target in ("init", "start"):
+        if not args.rest or not args.rest[0].isdigit():
+            raise RecordError(f"silo {args.target} needs a silo number")
+        number = int(args.rest[0])
+        if args.target == "start":
+            for session in silo.start_silo(hub, number):
+                print(json.dumps(session, ensure_ascii=False))
+            return 0
+        commits, inherit = {}, False
+        for word in args.rest[1:]:
+            if word == "--inherit-summaries":
+                inherit = True
+            elif "=" in word:
+                name, _, sha = word.partition("=")
+                commits[name.removeprefix("--commit=")] = sha
+            elif word != "--commit":
+                raise RecordError(f"unknown argument {word!r}: give <workspace>=<main_commit> and --inherit-summaries")
+        print(json.dumps(silo.init_silo(hub, number, commits, actor="RESEARCHER", inherit_summaries=inherit),
+                         ensure_ascii=False, indent=2))
+        return 0
+    if not args.target.isdigit():
+        raise RecordError("give 'init', 'start', 'list', or a silo number")
+    return silo.silo_command(hub, int(args.target), list(args.rest))
 
 
 def cmd_registry(args) -> int:
@@ -432,6 +475,28 @@ def cmd_grants(args) -> int:
               f"expires={f['expires'][:60]} constraints={f['constraints']}")
     if not grants:
         print("no active grants")
+    return 0
+
+
+def cmd_fork(args) -> int:
+    """Role forks of dt_main (researcher decision 2026-12-04): a side discussion or the slides, apart from
+    the main stream. A fork reads; it does not publish, message dt_main, or change the allocation."""
+    root = find_data_root(args.data_root)
+    if args.action == "list":
+        for name, role in tower.fork_roles(root).items():
+            session = tower.running(tower.session_name(name, root))
+            reports = sorted((root / "archive" / "reports").glob(f"*_{name}*.md"))
+            print(f"{name}: role {role}, session {session['id'] if session else 'none'}, "
+                  f"latest document {reports[-1].name if reports else 'none'}")
+        return 0
+    if not args.label:
+        raise RecordError(f"fork {args.action} needs a label")
+    if args.action == "open":
+        session = tower.open_fork(args.label, args.role, root, full=args.full, model=args.model)
+        print(json.dumps(session, ensure_ascii=False))
+    else:
+        removed = tower.close_fork(args.label, root)
+        print(f"closed main_{args.label}: stopped {', '.join(removed) or 'no session'}")
     return 0
 
 
@@ -541,16 +606,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_git)
 
     p = sub.add_parser("handover", help="write a session handover and request a new tower session")
-    p.add_argument("tower", choices=tower.TOWERS)
+    p.add_argument("tower", help="a tower of this data root, such as dt, et, vt, dt_main, or main_<label>")
     p.add_argument("file")
     p.set_defaults(func=cmd_handover)
 
     p = sub.add_parser("drafts", help="delete the old drafts of a tower (handover does this for drafts.prune_towers: dt, et, vt)")
     p.add_argument("action", choices=("prune",))
-    p.add_argument("tower", choices=tower.TOWERS)
+    p.add_argument("tower", help="a tower of this data root")
     p.add_argument("--keep-days", type=float, help="default: drafts.keep_days in config.json (7)")
     p.add_argument("--dry-run", action="store_true", help="print the files and delete nothing")
     p.set_defaults(func=cmd_drafts)
+
+    p = sub.add_parser("silo", help="silos of the project hub: init N <workspace>=<sha>..., start N, list, "
+                                     "or N <command> to run publish, show, list, status, handoff-draft, grants, "
+                                     "messages, verify, or archive in silo N")
+    p.add_argument("target", help="init, start, list, or a silo number")
+    p.add_argument("rest", nargs=argparse.REMAINDER)
+    p.set_defaults(func=cmd_silo)
 
     p = sub.add_parser("registry", help="the data-root registry: projects, hubs, cycles, allocation check modes")
     p.add_argument("action", choices=("show", "add"))
@@ -588,9 +660,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--categories", action="store_true", help="list the grant categories")
     p.set_defaults(func=cmd_grants)
 
+    p = sub.add_parser("fork", help="open, close, or list the role forks main_<label> of dt_main (researcher only)")
+    p.add_argument("action", choices=("open", "close", "list"))
+    p.add_argument("label", nargs="?", help="the fork label: main_<label> is the tower name")
+    p.add_argument("--role", choices=tuple(tower.ROLES), default="discuss")
+    p.add_argument("--full", action="store_true", help="open: copy the whole dt_main conversation, not the summary")
+    p.add_argument("--model", help="open: model of the fork session")
+    p.set_defaults(func=cmd_fork)
+
     p = sub.add_parser("tower", help="start or list tower sessions")
     p.add_argument("action", choices=("start", "restart", "stop", "status", "command", "fork"))
-    p.add_argument("name", nargs="?", choices=tower.TOWERS)
+    p.add_argument("name", nargs="?", help="a tower of this data root, such as dt, et, vt, dt_main, or main_<label>")
     p.add_argument("--model", help="model for the session, such as sonnet or opus")
     p.add_argument("--prompt", help="first prompt for the session")
     p.add_argument("--resume", help="continue an earlier tower conversation (session ID or its prefix)")
@@ -601,6 +681,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    names = [getattr(args, key) for key in ("tower", "name") if getattr(args, key, None)]
+    if args.command in ("handover", "drafts", "tower") and names:
+        try:
+            known = tower.all_towers(find_data_root(args.data_root))
+        except RecordError:
+            known = tower.TOWERS
+        if names[0] not in known:
+            print(f"harness: {names[0]!r} is not a tower of this data root ({', '.join(known)})", file=sys.stderr)
+            return 2
     if args.command == "tower" and args.action in ("start", "restart", "stop", "command", "fork") and not args.name:
         print(f"harness: tower {args.action} needs a tower name", file=sys.stderr)
         return 2

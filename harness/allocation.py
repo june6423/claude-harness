@@ -99,7 +99,7 @@ def cycles(registry: dict[str, Any]) -> set[str]:
 
 
 def register(base: Path, name: str, path: str, project: str, cycle: str | None, kinds: list[str],
-             mode: str, actor: str) -> dict[str, Any]:
+             mode: str, actor: str, hub: str | None = None) -> dict[str, Any]:
     if mode not in MODES:
         raise AllocationError(f"allocation mode must be one of {', '.join(MODES)}")
     if not kinds or any(k not in KINDS for k in kinds):
@@ -119,6 +119,8 @@ def register(base: Path, name: str, path: str, project: str, cycle: str | None, 
         entry = {"path": resolved, "project": project, "kinds": kinds, "allocation": mode}
         if cycle:
             entry["cycle"] = cycle
+        if hub:
+            entry["hub"] = hub  # a silo: a cycle of the project hub with this registry name
         registry["roots"][name] = entry
         _write(registry_path(base), registry)
         log(base, {"actor": actor, "event": "REGISTERED", "root": name, **entry})

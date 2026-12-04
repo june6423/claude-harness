@@ -539,7 +539,7 @@ class ForkTest(unittest.TestCase):
         self.assertEqual(tower.session_name("dt", self.root), "dt")
         self.assertEqual(tower.render_rules("et", self.root).name, "et.md")
         (self.root / "config.json").write_text(json.dumps({"towers": {"name_suffix": "_tmp", "remote_control": True}}))
-        self.assertEqual(tower.peers(self.root), {"dt": "dt_tmp", "et": "et_tmp", "vt": "vt_tmp", "dt2": "dt2_tmp", "dt3": "dt3_tmp"})
+        self.assertEqual(tower.peers(self.root), {"dt": "dt_tmp", "et": "et_tmp", "vt": "vt_tmp", "dt_main": "dt_main_tmp", "dt2": "dt2_tmp", "dt3": "dt3_tmp"})
         command = tower.start_command("et", self.root)
         self.assertEqual(command[command.index("--name") + 1], "et_tmp")
         self.assertEqual(command[command.index("--agent") + 1], "et")

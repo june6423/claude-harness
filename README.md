@@ -46,8 +46,8 @@ The goal is reliability, not autonomy for its own sake. An agent can propose, im
 | **DT** — Discussion Tower | `towers/dt.md` | Research reasoning with the researcher: hypotheses, experiment design, interpretation | Publish handoffs, directives, and grants; read the workspace and records; keep `PROJECT_STATE.md` | Change code; publish an APPROVED plan without the researcher's own words |
 | **ET** — Engineering Tower | `towers/et.md` | Implementation, tests, remote runs, monitoring | Change and commit code, publish tasks and reports, reach configured servers over SSH | Push except through `harness git`; start a FULL run without a VALID verdict from VT |
 | **VT** — Validation Tower | `towers/vt.md` | Independent review of ET's code, runs, and claims | Read everything, run local checks, publish verdicts | Change code or records of other towers |
-| **DT2** (optional) | `towers/dt2.md` | A discussion-only copy of DT for a second line of thought | Discuss and write drafts | Publish, send messages, or change state |
-| **DT3** (optional) | `towers/dt3.md` | A copy of DT2 that makes the slides for research meetings (Google Slides) | Read records and documents; write slide plans and fill a presentation | Publish, send messages, or change state |
+| **dt_main** | `towers/dt_main.md` | Main tower of a project hub: plans experiments with the researcher, runs them in silos, keeps the project narrative | Publish handoffs and directives in a silo, assign GPUs, message the dt and vt of its silos | Publish in the hub; message an et |
+| **main_\<label\>** (forks) | `towers/roles/*.md` | Side discussion (`discuss`) or meeting slides (`slides`), forked from dt_main | Read the hub and the silos, write documents | Publish, send messages, or change state or GPUs |
 
 Each tower is a background Claude Code session (`claude --bg --agent <name> --name <name>`) with its own agent definition (`.claude/agents/`), rules file (`towers/`), and settings (`settings/<tower>.json`). Towers can also be reached from a phone through Claude Code Remote Control.
 
@@ -187,6 +187,8 @@ Then talk to DT. The full installation guide is `docs/SETUP.md`, and the researc
 | `archive search <words>` | Search the archive and the record bodies |
 | `registry show \| add` | The data roots: project, hub or cycle, allocation check mode |
 | `alloc sync \| show \| set \| free \| server` | The GPU allocation table of the servers in `~/.ssh/config` |
+| `silo init \| start \| list \| <N> <command>` | Silos of a project hub: parallel dt, et, vt cycles |
+| `fork open \| close \| list` | Role forks of dt_main: side discussions and slides |
 | `tower start \| restart \| stop \| status \| fork` | Manage tower sessions |
 
 ## Tests

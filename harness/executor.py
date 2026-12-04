@@ -146,7 +146,7 @@ class Executor:
         state_path = self.paths.base / "keepalive.json"
         last = read_json(state_path)
         revived = []
-        for name in towers.TOWERS:
+        for name in towers.all_towers(self.store.root):
             try:
                 if towers.keepalive_held(name, self.store.root):
                     continue  # 'harness tower restart' is replacing this session

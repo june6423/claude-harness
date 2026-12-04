@@ -24,7 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-PUBLISH_RE = re.compile(r"(?:^|[\s;&|])(?:\S*/)?bin/harness\s+publish\s+(handoff|directive|grant|revoke)\s")
+PUBLISH_RE = re.compile(r"(?:^|[\s;&|])(?:\S*/)?bin/harness\s+(?:silo\s+\d+\s+)?publish\s+"
+                        r"(handoff|directive|grant|revoke)\s")
 
 
 def block(message: str) -> int:
@@ -71,9 +72,14 @@ def draft_path(command: str) -> str | None:
     except ValueError:
         return None
     for index, word in enumerate(words[:-2]):
-        if word.endswith("bin/harness") and words[index + 1] == "publish" \
-                and words[index + 2] in ("handoff", "directive", "grant", "revoke"):
-            return words[index + 3] if index + 3 < len(words) else None
+        if not word.endswith("bin/harness"):
+            continue
+        at = index + 1
+        if words[at] == "silo" and at + 1 < len(words) and words[at + 1].isdigit():
+            at += 2  # dt_main publishes in a silo: bin/harness silo <N> publish <kind> <draft>
+        if at + 1 < len(words) and words[at] == "publish" \
+                and words[at + 1] in ("handoff", "directive", "grant", "revoke"):
+            return words[at + 2] if at + 2 < len(words) else None
     return None
 
 

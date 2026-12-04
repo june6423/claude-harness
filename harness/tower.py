@@ -12,21 +12,52 @@ from pathlib import Path
 from .records import RecordError
 from .store import REPO_ROOT
 
-TOWERS = ("dt", "et", "vt", "dt2", "dt3")
-# A fork tower starts from the handover of its source tower and adds its own rules to the rules of its
-# source chain (DT3: dt.md, then dt2.md, then dt3.md).
+# The towers of a cycle (dt, et, vt) and of a project hub (dt_main). dt2 and dt3 are the static forks of
+# the time before the silos; they stay until their sessions move to dt_main and main_slides (DESIGN §34).
+TOWERS = ("dt", "et", "vt", "dt_main", "dt2", "dt3")
+CYCLE_TOWERS = ("dt", "et", "vt")
+# A tower in FORKS adds its own rules to the rules of its source chain (DT3: dt.md, then dt2.md, then dt3.md).
 # Researcher decisions: DT2 is a discussion-only copy of DT (2026-10-20); DT3 is a copy of DT2 that makes
-# the slides for research meetings while DT2 continues the discussion (2026-11-18).
-FORKS = {"dt2": "dt", "dt3": "dt2"}
+# the slides for research meetings while DT2 continues the discussion (2026-11-18); dt_main is the main
+# tower of a project hub, with the DT rules and its own (2026-12-04).
+FORKS = {"dt2": "dt", "dt3": "dt2", "dt_main": "dt"}
 FORK_ROLES = {
     "dt2": ("a discussion-only copy of DT", "Continue the open discussion."),
     "dt3": ("a copy of DT2 that makes the slides for research meetings and publishes no record",
             "Continue the open slide work."),
+    "dt_main": ("the main tower of the project hub: it plans the experiments with the researcher and runs them "
+                "in the silos", "Continue the open planning. See each silo with bin/harness silo status."),
 }
+# Role forks of dt_main (researcher decision 2026-12-04): config.json towers.forks {label: {"role": ...}}
+# gives the tower main_<label>. The rules are dt.md, dt_main.md, and towers/roles/<role>.md.
+ROLES = {
+    "discuss": ("a discussion fork of dt_main: it discusses one topic with the researcher and publishes no record",
+                "Continue the open discussion."),
+    "slides": ("a slide fork of dt_main: it makes the slides for research meetings and publishes no record",
+               "Continue the open slide work."),
+}
+FORK_PREFIX = "main_"
+MAX_OPEN_FORKS = 3
 
 
-def lineage(tower: str) -> list[str]:
-    """The source chain of a tower, root first: lineage("dt3") is ["dt", "dt2", "dt3"]."""
+def fork_roles(data_root: Path | None) -> dict[str, str]:
+    """main_<label> -> role, from config.json towers.forks of a hub."""
+    if data_root is None:
+        return {}
+    forks = tower_config(data_root).get("forks") or {}
+    return {FORK_PREFIX + label: spec.get("role", "discuss") for label, spec in forks.items()}
+
+
+def all_towers(data_root: Path | None) -> tuple[str, ...]:
+    return TOWERS + tuple(fork_roles(data_root))
+
+
+def lineage(tower: str, data_root: Path | None = None) -> list[str]:
+    """The source chain of a tower, root first: lineage("dt3") is ["dt", "dt2", "dt3"], and a role fork
+    main_<label> is ["dt", "dt_main", "roles/<role>"]."""
+    role = fork_roles(data_root).get(tower)
+    if role:
+        return ["dt", "dt_main", f"roles/{role}"]
     chain = [tower]
     while chain[0] in FORKS:
         chain.insert(0, FORKS[chain[0]])
@@ -52,7 +83,47 @@ def session_name(tower: str, data_root: Path) -> str:
 
 def peers(data_root: Path) -> dict[str, str]:
     """tower name -> session name for each tower of a data root."""
-    return {tower: session_name(tower, data_root) for tower in TOWERS}
+    return {tower: session_name(tower, data_root) for tower in all_towers(data_root)}
+
+
+def message_block(data_root: Path, sender: str, peer: str) -> str | None:
+    """The reason to block a message from the tower `sender` of data_root to the session `peer`, or None.
+
+    Registered roots (DESIGN §34): a message stays inside one data root, except between dt_main of a hub and
+    the dt or vt of a silo of the same project. A peer that is no tower session (such as the maintenance
+    session) passes. An unregistered root keeps the rule of 2026-10-27: no tower of another suffix."""
+    import re
+    from . import allocation
+    peer = str(peer or "").split(" ")[0]
+    base = allocation.global_dir(data_root)
+    roots = {name: Path(e["path"]) for name, e in allocation.load_registry(base)["roots"].items()}
+    own = allocation.root_entry(data_root)
+    if own is None:
+        names = peers(data_root)
+        match = re.fullmatch("(" + "|".join(sorted(all_towers(data_root), key=len, reverse=True))
+                             + r")(_[A-Za-z0-9_-]+)?", peer)
+        if match and peer != names.get(match.group(1)):
+            return f"{peer!r} is a tower of another cycle. The towers of this cycle are {', '.join(sorted(names.values()))}"
+        return None
+    target = None
+    for name, path in roots.items():
+        if not path.exists():
+            continue
+        for tower, session in peers(path).items():
+            if session == peer:
+                target = (name, path, tower)
+    if target is None or target[1].resolve() == Path(data_root).resolve():
+        return None
+    registry = allocation.load_registry(base)["roots"]
+    theirs = registry[target[0]]
+    ends = {(own["name"], sender), (target[0], target[2])}
+    for (hub_name, hub_tower), (silo_name, silo_tower) in (tuple(ends), tuple(reversed(tuple(ends)))):
+        hub, silo = registry.get(hub_name, {}), registry.get(silo_name, {})
+        if (hub_tower == "dt_main" and "hub" in hub.get("kinds", []) and silo.get("hub") == hub_name
+                and silo_tower in ("dt", "vt") and hub.get("project") == silo.get("project")):
+            return None
+    return (f"{peer!r} belongs to {target[0]} ({theirs.get('project')}). Only dt_main of a hub and the dt or vt "
+            "of its silos may message across data roots")
 
 
 def remote_control(tower: str, data_root: Path) -> bool:
@@ -63,7 +134,8 @@ def remote_control(tower: str, data_root: Path) -> bool:
 
 def tower_model(tower: str, data_root: Path) -> str:
     models = tower_config(data_root).get("models") or {}
-    for name in reversed(lineage(tower)):  # a fork follows its source tower unless it has its own model
+    for name in reversed(lineage(tower, data_root)):  # a fork follows its source unless it has its own model
+        name = name.split("/")[-1] if not name.startswith("roles/") else tower
         if models.get(name):
             return models[name]
     return DEFAULT_TOWER_MODEL
@@ -76,8 +148,9 @@ SANDBOX_PLACEHOLDER_DIRS = (".vscode", ".idea")
 
 def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path:
     """Fill the settings template of a tower with absolute paths. Return the rendered file."""
-    template = (repo / "settings" / f"{tower}.json").read_text(encoding="utf-8")
-    text = template.replace("{{DATA_ROOT}}", str(data_root)).replace("{{HARNESS}}", str(repo))
+    template = settings_template(tower, data_root, repo).read_text(encoding="utf-8")
+    text = (template.replace("{{DATA_ROOT}}", str(data_root)).replace("{{HARNESS}}", str(repo))
+            .replace("{{TOWER}}", tower))
     settings = json.loads(text)
     config_path = data_root / "config.json"
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
@@ -124,14 +197,69 @@ def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path
     return target
 
 
+def settings_template(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path:
+    role = fork_roles(data_root).get(tower)
+    return repo / "settings" / ("roles" if role else "") / f"{role or tower}.json"
+
+
+def agent_name(tower: str, data_root: Path) -> str:
+    role = fork_roles(data_root).get(tower)
+    return f"fork-{role}" if role else tower
+
+
+def silo_section(tower: str, data_root: Path) -> str | None:
+    """The rules section of a tower in a silo: its hub, dt_main, its branch prefix, its message peers."""
+    from . import allocation
+    entry = allocation.root_entry(data_root)
+    if not entry or not entry.get("hub"):
+        return None
+    hub = allocation.load_registry(allocation.global_dir(data_root))["roots"].get(entry["hub"])
+    if not hub:
+        return None
+    hub_root = Path(hub["path"])
+    main = session_name("dt_main", hub_root)
+    names = peers(data_root)
+    prefix = next((w.get("experiment_branch_prefix") for w in (json.loads((data_root / "config.json").read_text(
+        encoding="utf-8")).get("workspaces") or {}).values()), None)
+    lines = [f"# Silo {entry['cycle']} of project {entry['project']}", "",
+             f"This data root is the silo `{entry['project']}/{entry['cycle']}`. The project hub is `{hub_root}`. "
+             f"The main tower of the project is the session `{main}`. The researcher plans the experiments with "
+             f"`{main}`, and `{main}` publishes their handoffs in this data root.",
+             f"Your session is `{names[tower]}`. The towers of this silo are "
+             + ", ".join(f"`{names[t]}`" for t in CYCLE_TOWERS) + ".",
+             "Send cross-session messages only to the towers of this silo"
+             + (f" and, from dt and vt only, to `{main}`" if tower in ("dt", "vt") else "")
+             + ". The harness blocks a message to another silo or to another project.",
+             "Use only the GPUs of this silo: run `bin/harness alloc show` to see them. The harness refuses a run "
+             "task on another GPU."]
+    if prefix:
+        lines.append(f"Push only branches that start with `{prefix}`. The harness refuses another branch.")
+    if tower == "dt":
+        lines.append(f"When an experiment of this silo closes, send its result references to `{main}` as a "
+                     "STATUS message. dt_main keeps the project narrative in the hub. Keep "
+                     "`state/PROJECT_STATE.md` of this silo for the experiments of this silo only.")
+    return "\n".join(lines) + "\n"
+
+
 def render_rules(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path:
-    """The rules file of a tower. A fork tower gets the rules of its source chain, then its own rules."""
+    """The rules file of a tower. A fork tower gets the rules of its source chain, then its own rules.
+    A tower in a silo also gets the silo section."""
     own = repo / "towers" / f"{tower}.md"
     names = peers(data_root)
-    if tower not in FORKS and names[tower] == tower:
+    silo = silo_section(tower, data_root)
+    if tower not in FORKS and tower not in fork_roles(data_root) and names[tower] == tower and not silo:
         return own
-    parts = [(repo / "towers" / f"{name}.md").read_text(encoding="utf-8") for name in lineage(tower)]
-    if names[tower] != tower:
+    parts = [(repo / "towers" / f"{name}.md").read_text(encoding="utf-8") for name in lineage(tower, data_root)]
+    role = fork_roles(data_root).get(tower)
+    if role:
+        parts.append(f"# This fork\n\nYou are `{names[tower]}`, {ROLES[role][0]}. The rules of `towers/roles/"
+                     f"{role}.md` have priority over the DT and dt_main rules above. Write your worklog in "
+                     f"`<data-root>/worklog/{tower}.md`, your handover summary in `<data-root>/worklog/{tower}-summary.md`, "
+                     f"and your drafts in `<data-root>/runtime/drafts/{tower}/`. Hand over with "
+                     f"`bin/harness handover {tower} <draft>`.\n")
+    if silo:
+        parts.append(silo)
+    elif names[tower] != tower:
         listed = ", ".join(f"`{t}` is `{n}`" for t, n in names.items() if t not in FORKS)
         parts.append(f"# Session names\n\nThis project runs a separate tower cycle. The session name of each tower "
                      f"has a suffix: {listed}. You are `{names[tower]}`. Send each cross-session message to these "
@@ -157,15 +285,16 @@ def resolve_session(prefix: str, repo: Path = REPO_ROOT) -> str:
 
 def start_command(tower: str, data_root: Path, model: str | None = None, name: str | None = None,
                   repo: Path = REPO_ROOT, resume: str | None = None) -> list[str]:
-    if tower not in TOWERS:
-        raise RecordError(f"tower must be one of {', '.join(TOWERS)}")
-    for path in (repo / ".claude" / "agents" / f"{tower}.md", repo / "towers" / f"{tower}.md",
-                 repo / "settings" / f"{tower}.json"):
+    if tower not in all_towers(data_root):
+        raise RecordError(f"tower must be one of {', '.join(all_towers(data_root))}")
+    rules = [repo / "towers" / f"{part}.md" for part in lineage(tower, data_root)]
+    for path in (repo / ".claude" / "agents" / f"{agent_name(tower, data_root)}.md", *rules,
+                 settings_template(tower, data_root, repo)):
         if not path.exists():
             raise RecordError(f"missing file: {path}")
     settings = render_settings(tower, data_root, repo)
     name = name or session_name(tower, data_root)
-    command = ["claude", "--bg", "--agent", tower, "--name", name,
+    command = ["claude", "--bg", "--agent", agent_name(tower, data_root), "--name", name,
                "--append-system-prompt-file", str(render_rules(tower, data_root, repo)),
                "--settings", str(settings)]
     if remote_control(tower, data_root):
@@ -272,7 +401,8 @@ def rotation_prompt(tower: str, data_root: Path) -> str:
             "experiments to archive/ first (load the harness-archive skill).\n"
             f"2. Read the last Handover section in {worklog}/{tower}.md.\n"
             "3. Run bin/harness status and bin/harness messages --last 20.\n"
-            + (f"4. {FORK_ROLES[tower][1]}\n" if tower in FORKS else
+            + (f"4. {(FORK_ROLES.get(tower) or ROLES[fork_roles(data_root)[tower]])[1]}\n"
+               if tower in FORKS or tower in fork_roles(data_root) else
                "4. Continue the open work. Start again each background wait for a task that has no result.\n")
             + "5. Tell the researcher in Korean, with times in KST (UTC+9), that a new session started and what "
               "you continue.")
@@ -290,10 +420,62 @@ def fork_prompt(tower: str, data_root: Path) -> str:
             f"and what your role is: {FORK_ROLES[tower][0]}.")
 
 
+def open_fork(label: str, role: str, data_root: Path, full: bool = False, model: str | None = None) -> dict:
+    """Open a role fork main_<label> of dt_main (researcher decision 2026-12-04). It copies the dt_main
+    summary and worklog, or with full=True the whole dt_main conversation (a --resume copy)."""
+    import re
+    if role not in ROLES:
+        raise RecordError(f"role must be one of {', '.join(ROLES)}")
+    if not re.fullmatch(r"[a-z][a-z0-9]{0,15}", label):
+        raise RecordError("a fork label is 1 to 16 lower-case letters and digits, starting with a letter")
+    path = data_root / "config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    forks = config.setdefault("towers", {}).setdefault("forks", {})
+    if label not in forks and len(forks) >= MAX_OPEN_FORKS:
+        raise RecordError(f"{len(forks)} forks are open ({', '.join(forks)}). Close one first (limit {MAX_OPEN_FORKS})")
+    forks[label] = {"role": role}
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tower = FORK_PREFIX + label
+    worklog = data_root / "worklog"
+    stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime())
+    for suffix in ("", "-summary"):
+        origin = worklog / f"dt_main{suffix}.md"
+        target = worklog / f"{tower}{suffix}.md"
+        if origin.exists() and not target.exists():
+            note = f"<!-- Copied from worklog/dt_main{suffix}.md at {stamp} for the fork {tower}. -->\n"
+            target.write_text(note + origin.read_text(encoding="utf-8"), encoding="utf-8")
+    resume = None
+    if full:
+        main = running(session_name("dt_main", data_root))
+        if not main:
+            raise RecordError("--full needs a running dt_main session to copy")
+        resume = main["sessionId"]
+    prompt = (f"This is the fork {tower} of dt_main, with the role {role}. "
+              + ("You continue a copy of the dt_main conversation. " if full else
+                 f"Read {worklog}/{tower}-summary.md and the last Handover section of {worklog}/{tower}.md. ")
+              + "Do not continue the open work of dt_main. Tell the researcher in Korean that the fork started, "
+                "what context you have, and what your role is. Then wait for the researcher.")
+    return start(tower, data_root, model, prompt, resume=resume)
+
+
+def close_fork(label: str, data_root: Path) -> list[str]:
+    """Stop the fork main_<label> and remove it from config.json. Its worklog, summary, and documents stay;
+    'harness handover' moved the session entries to the archive."""
+    path = data_root / "config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    forks = (config.get("towers") or {}).get("forks") or {}
+    if label not in forks:
+        raise RecordError(f"no open fork {label!r} (open: {', '.join(forks) or 'none'})")
+    removed = stop(session_name(FORK_PREFIX + label, data_root))
+    del forks[label]
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return removed
+
+
 def fork(tower: str, data_root: Path, model: str | None = None, replace: bool = False) -> dict:
     """Copy the worklog of the source tower to the fork tower, then start the fork tower."""
-    if tower not in FORKS:
-        raise RecordError(f"tower must be one of {', '.join(FORKS)}")
+    if tower not in ("dt2", "dt3"):
+        raise RecordError("tower must be one of dt2, dt3 (use 'harness fork open' for a fork of dt_main)")
     if not replace and named(session_name(tower, data_root)):
         raise RecordError(f"a session named {session_name(tower, data_root)!r} exists. "
                           "Use --replace to stop it and fork again")

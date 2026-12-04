@@ -17,7 +17,7 @@ from typing import Any
 from .records import KINDS, RecordError, split_front_matter
 
 DEFAULTS: dict[str, Any] = {
-    "prune_towers": ["dt", "et", "vt", "dt2", "dt3"],
+    "prune_towers": ["dt", "et", "vt", "dt2", "dt3", "dt_main"],
     "keep_days": 7,
     # A tower in this list keeps a draft only when worklog/ or state/ names it, not when only the
     # archive names it. VT work directories are source trees that `git archive <commit>` makes again,
@@ -26,10 +26,16 @@ DEFAULTS: dict[str, Any] = {
 }
 KEEP_NAMES = {"handover.md"}
 # DT rule 15 and DT2 rule D4: a file in these subdirectories is one unit
-SUBDIRS_BY_TOWER = {"dt": ("records", "msg", "scripts"), "dt2": ("records", "scripts"), "dt3": ("scripts",)}
+SUBDIRS_BY_TOWER = {"dt": ("records", "msg", "scripts"), "dt2": ("records", "scripts"), "dt3": ("scripts",),
+                    "dt_main": ("records", "msg", "scripts")}
+FORK_SUBDIRS = ("records", "scripts")  # role forks main_<label> of dt_main
 SUBDIR_TOWERS = set(SUBDIRS_BY_TOWER)
 CACHE_DIRS = {"__pycache__"}
 VENV_MARKER = "pyvenv.cfg"  # a Python virtual environment is a tool, not a draft: it always stays
+
+
+def subdirs(tower: str) -> tuple[str, ...]:
+    return FORK_SUBDIRS if tower.startswith("main_") else SUBDIRS_BY_TOWER.get(tower, ())
 
 
 def settings(config: dict[str, Any]) -> dict[str, Any]:
@@ -99,7 +105,7 @@ def _units(base: Path, tower: str) -> tuple[list[Path], list[Path]]:
             continue
         if entry.is_dir() and entry.name in CACHE_DIRS:
             caches.append(entry)
-        elif entry.is_dir() and entry.name in SUBDIRS_BY_TOWER.get(tower, ()):
+        elif entry.is_dir() and entry.name in subdirs(tower):
             for item in sorted(entry.rglob("*")):
                 relative = item.relative_to(entry)
                 if any(part.startswith(".") for part in relative.parts):
@@ -163,7 +169,7 @@ def prune(root: Path, tower: str, keep_days: float, dry_run: bool = False, keep:
             if not dry_run:
                 path.unlink(missing_ok=True)
     if not dry_run:
-        for name in SUBDIRS_BY_TOWER.get(tower, ()):
+        for name in subdirs(tower):
             (base / name).mkdir(exist_ok=True)
     return result
 

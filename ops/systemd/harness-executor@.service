@@ -1,0 +1,28 @@
+# Executor daemon of one data root, as a systemd user template unit (DESIGN §34). The instance name is the
+# directory name of the data root under ~/harness-data, such as faculty-opsd-silo1.
+# Install once:
+#   cp ~/harness/ops/systemd/harness-executor@.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+# Start a silo daemon (bin/harness silo start N does this):
+#   systemctl --user enable --now harness-executor@faculty-opsd-silo1
+# Restart after a harness update:
+#   systemctl --user restart 'harness-executor@*'
+[Unit]
+Description=harness executor daemon of the data root %i
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/harness
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/harness/bin/harness --data-root %h/harness-data/%i executor watch
+Restart=always
+RestartSec=30
+# Stop only the daemon. Its workers, the remote runs they watch, and the Claude Code background
+# daemon must survive a restart.
+KillMode=process
+StandardOutput=append:%h/harness-data/%i/runtime/logs/executor-daemon.log
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

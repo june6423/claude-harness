@@ -80,26 +80,32 @@ Tower의 맥락이 300000 토큰(`limits.context_rotate_tokens`, 2026-11-02에 6
 
 연구자가 `claude attach`로 그 Tower에 들어가 있었다면 연결이 끊기니, 다시 attach하면 됩니다.
 
-## 2.4 DT 맥락을 복제한 토론 세션 (DT2)
+## 2.4 허브와 silo (2026-12-04부터)
 
-DT와 같은 맥락에서 다른 방향을 따로 토론하고 싶을 때 씁니다.
+한 프로젝트는 **허브** 하나와 **silo** 여러 개로 돌아갑니다.
 
-1. DT에게 handover를 쓰게 합니다(2.3과 같은 과정). daemon이 DT를 새 세션으로 다시 시작합니다.
-2. `bin/harness tower fork dt2`를 실행합니다. DT의 작업 로그가 `worklog/dt2*.md`로 복사되고, DT2가 같은 인계 기록에서 시작합니다.
-3. `claude attach dt2`로 들어가 토론합니다.
-
-DT2는 **토론 전용**입니다. record를 게시하지 못하고, ET·VT에 메시지를 보내지 못하며, PROJECT_STATE.md도 고치지 못합니다. 결정한 내용은 DT2가 `runtime/drafts/dt2/`에 초안으로 쓰고, 연구자가 그 경로를 DT에게 넘겨 게시하게 합니다. 끝낼 때는 `bin/harness tower stop dt2`를 실행합니다. 다시 복제하려면 `bin/harness tower fork dt2 --replace`를 씁니다.
-
-## 2.4.1 연구미팅 슬라이드용 세션 (DT3)
-
-DT3는 DT2를 복제한 세션으로, 연구미팅 슬라이드를 만듭니다(2026-11-18부터). DT2는 연구 논의를 이어 가고, DT3는 기록과 보고서에 있는 숫자로 Google Slides를 채웁니다. DT3도 record를 게시하거나 다른 Tower에 메시지를 보내지 못합니다.
+| 위치 | 세션 | 하는 일 |
+|---|---|---|
+| 허브 (`faculty-opsd`) | `dt_main` | 연구자와 실험 기획·승인, silo 배정과 GPU 할당, PROJECT_STATE |
+| 허브 | `main_<이름>` (fork) | dt_main의 곁가지: 토론(`discuss`) 또는 슬라이드(`slides`). 기록을 게시하거나 메시지를 보내지 못함 |
+| silo N (`faculty-opsd-siloN`) | `dt_siloN`, `et_siloN`, `vt_siloN` | 실험 실행. 이전 DT·ET·VT 사이클과 같은 흐름 |
 
 ```bash
-bin/harness tower fork dt3     # DT2의 worklog와 요약을 복사해 DT3를 시작
+bin/harness silo init 1 VAD_Multimodal_OPD=<main_commit>   # silo 만들기 (작업 공간별 main_commit)
+bin/harness alloc set b200 0 --cycle vad/s1                  # silo에 GPU 배정
+bin/harness silo start 1                                     # silo daemon과 dt·et·vt 시작
+bin/harness silo list                                        # silo 목록
+bin/harness silo 1 status                                    # silo 1의 실험 현황
+bin/harness fork open lit --role discuss                     # dt_main 요약에서 토론 fork 열기
+bin/harness fork open lit --role discuss --full              # dt_main 대화 전체를 복제해 열기
+bin/harness fork list                                        # 열린 fork와 최근 문서
+bin/harness fork close lit                                   # fork 닫기 (기록은 남음)
 ```
 
-- Google Slides 연결기는 새 발표 파일을 만들지 못합니다. 빈 발표 파일(또는 랩 템플릿 사본)의 링크를 DT3에게 주세요.
-- 슬라이드 구성안은 `archive/reports/<날짜>_<미팅 또는 주제>_슬라이드_DT3.md`에 남습니다. 숫자마다 출처가 적히고, VT 검증을 받지 않은 숫자는 "미검증"으로 표시됩니다.
+- 실험 승인은 dt_main에서 합니다. dt_main이 승인된 handoff를 해당 silo에 게시하고 silo의 DT에게 넘깁니다.
+- silo는 자기 접두사(`vad/sN/`) 브랜치에만 push하고, 서버에서도 자기 checkout(`harness-vad-sN/<repo>`)과 배정된 GPU만 씁니다.
+- fork의 결과는 `archive/reports/` 문서(이름 끝 `_main_<이름>`)로 남습니다. dt_main에 반영하려면 dt_main에게 그 문서를 읽으라고 말해 주세요. fork는 dt_main에게 메시지를 보낼 수 없어, 본류를 방해하지 않습니다.
+- 열 수 있는 fork는 최대 3개입니다.
 
 ## 2.5 휴대폰에서 Tower 보기 (Remote Control)
 

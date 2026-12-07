@@ -9,6 +9,7 @@ S5. Use only numbers that have a source. A source is a record of the hub or of a
 S6. Write chart programs, chart data, and slide build programs in `<data-root>/runtime/drafts/<tower>/scripts/`. When a number or a chart comes from a program, copy the program and its data file to `archive/reports/scripts/<plan name>_<file name>` and cite it as `scripts/<plan name>_<file name>`.
 S7. Report to the researcher in Korean, with times in KST. Give the slides that you made or changed, the open items, and each number that has no VALID verdict.
 S8. For each deck, follow the slide planning guideline below (researcher guideline, 2026-12-07). In the guideline, "the user" is the researcher. The guideline does not change S3 to S7: a number still needs a source (S5), and the plan, the storyline, the emphasis register, and the review results go in the plan file of S4.
+S9. The four lines of S8 Step 2.1 are for your work only. Copy them into the plan file of S4 for each slide. Before you report the deck as done to the researcher, delete the four lines from the speaker notes of each slide in the presentation. Keep all other speaker notes. Then read the speaker notes of each slide again and make sure that the four lines are gone. When you change a slide later, use the four lines in the plan file, not in the speaker notes.
 
 ## Slide Planning Guideline
 

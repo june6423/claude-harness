@@ -160,7 +160,7 @@ bin/harness registry show                           # 데이터 경로 등록부
 | 파일 | 읽으면 알 수 있는 것 | 상한 |
 |---|---|---|
 | `state/PROJECT_STATE.md` | 지금 무엇을 믿고, 무엇을 결정해야 하나. 연구 질문 → 현재 위치("A를 알아보려고 B를 했고 C가 나왔다") → 가설 → 결정 대기 → 닫힌 실험 한 줄씩 | 9,000자, 5개 절 고정(하니스가 검사) |
-| `worklog/<tower>-summary.md` | 다음 세션이 이어 가는 데 필요한 것만 | 8,000자(넘으면 경고) |
+| `worklog/<tower>-summary.md` | 다음 세션이 이어 가는 데 필요한 것만. 세션 교체 때 handover 초안이 그대로 이 파일이 됨 | 8,000자(넘으면 두 번 거부, 세 번째는 경고와 함께 통과) |
 | `worklog/<tower>.md` | 이번 세션의 작업 기록. 세션 교체 때 `harness handover`가 `archive/<tower>-log-YYYY-MM.md`로 자동으로 옮깁니다 | 한 세션 분량 |
 | `archive/<실험 ID>.md`, `archive/<tower>-log-*.md` | 닫힌 실험의 전체 기록. `archive/INDEX.md`에 한 줄씩 목록 | 없음 |
 | `archive/reports/<YYYY-MM-DD>_<실험 또는 주제>_<종류>.md` | DT가 연구자에게 쓴 계획안·결과보고서·분석·결정요청. DT2 문서는 이름 끝에 `_DT2`가 붙습니다. 파일 이름이 날짜로 시작하므로 `ls`의 이름순이 곧 시간순입니다. 고칠 때는 같은 파일을 고칩니다 | 없음 |
@@ -177,7 +177,7 @@ ET·VT도 세션이 교체될 때 같은 방식으로 정리합니다(2026-11-09
 ## 3. 진행 확인
 
 ```bash
-bin/harness status                 # 실험별 handoff, task·결과, verdict
+bin/harness status                 # 실험별 handoff, task·결과, verdict (끝난 실험은 한 줄, 전체는 --all)
 bin/harness messages --last 20     # Tower 간 메시지 기록
 bin/harness executor status        # 실행 중인 원격 작업
 bin/harness verify                 # 기록 무결성 점검

@@ -59,35 +59,76 @@ def cmd_handoff_draft(args) -> int:
     return 0
 
 
+def archived_experiments(root: Path) -> dict[str, str]:
+    """experiment ID -> its archive file, from archive/INDEX.md of this root and of the related roots (a silo: its
+    hub). A line `<EXPERIMENT-ID>.md | ...` names the DT archive file of a closed experiment."""
+    found: dict[str, str] = {}
+    for base, prefix in [(root, "")] + [(other, f"{other.name}:") for other in tower.related_roots(root)]:
+        index = base / "archive" / "INDEX.md"
+        if not index.exists():
+            continue
+        for line in index.read_text(encoding="utf-8").splitlines():
+            name = line.split("|", 1)[0].strip()
+            if "|" in line and name.endswith(".md") and "/" not in name:
+                found.setdefault(name[:-3], f"{prefix}archive/{name}")
+    return found
+
+
 def cmd_status(args) -> int:
-    """A short overview for the researcher: each experiment, its latest handoff, tasks, and verdicts."""
-    store = Store(find_data_root(args.data_root))
+    """A short overview: each experiment, its latest handoff, tasks, and verdicts.
+
+    An experiment with work open (a task without a result, a DRAFT handoff, or no POST_RUN verdict on its latest
+    handoff) shows all lines. A finished experiment (POST_RUN verdict on the latest handoff, or a DT archive file in
+    archive/INDEX.md, and no task without a result) shows one line that names where its details are: the archive file,
+    or the handover summary and the records. --all or --experiment shows all lines (researcher decision 2026-12-08:
+    the hub status had 341 lines of closed experiments)."""
+    root = find_data_root(args.data_root)
+    store = Store(root)
     experiments: dict[str, dict] = {}
     for record in store.records("handoff"):
-        experiments.setdefault(record.fields["experiment_id"], {})["handoff"] = record
+        items = experiments.setdefault(record.fields["experiment_id"], {})
+        items.setdefault("handoffs", []).append(record)
     for record in store.records("task"):
         experiments.setdefault(record.fields["experiment_id"], {}).setdefault("tasks", []).append(record)
     verdicts = list(store.records("verdict"))
+    archived = archived_experiments(root)
+    compact = 0
     for experiment, items in sorted(experiments.items()):
         if args.experiment and experiment != args.experiment:
             continue
-        handoff = items.get("handoff")
+        handoffs = items.get("handoffs", [])
+        handoff = max(handoffs, key=lambda r: int(r.fields["revision"])) if handoffs else None
         head = (f"R{handoff.fields['revision']} {handoff.fields['status']} {handoff.fields['authorization']}"
                 if handoff else "no handoff")
+        outcomes = []
+        for task in items.get("tasks", []):
+            result_id = f"RESULT-{task.record_id}"
+            outcomes.append(store.load(result_id).fields["outcome"] if store.path_of(result_id).exists() else "WAITING")
+        refs = {r.ref for r in handoffs}
+        own = [v for v in verdicts if v.fields["handoff"] in refs]
+        latest = [v for v in own if handoff and v.fields["handoff"] == handoff.ref]
+        post = [v for v in latest if v.fields["phase"] == "POST_RUN"]
+        finished = ("WAITING" not in outcomes and handoff is not None and handoff.fields["status"] == "APPROVED"
+                    and (post or experiment in archived))
+        if finished and not (args.all or args.experiment):
+            compact += 1
+            verdict = f"POST_RUN {post[-1].fields['overall']}" if post else "no POST_RUN verdict on the latest revision"
+            where = archived.get(experiment) or "the handover summary and the records (not archived)"
+            print(f"{experiment}: R{handoff.fields['revision']} {verdict}, {len(outcomes)} tasks. Details: {where}")
+            continue
         print(f"{experiment}: {head}")
         if handoff:
             usage, limits = store.budget_usage(handoff.ref), store.limits()
             print(f"  budget R{handoff.fields['revision']}: run tasks {usage['run_tasks']}/{limits['run_tasks_per_handoff']}, "
                   f"FULL {usage['full_tasks']}/{limits['full_tasks_per_handoff']}, "
                   f"max recovery attempt {usage['max_recovery_attempt']}/{limits['recovery_attempts']}")
-        for task in items.get("tasks", []):
-            result_id = f"RESULT-{task.record_id}"
-            outcome = store.load(result_id).fields["outcome"] if store.path_of(result_id).exists() else "WAITING"
+        for task, outcome in zip(items.get("tasks", []), outcomes):
             print(f"  {task.record_id} {task.fields['mode']} {task.fields['execution_class']} {outcome}")
-        refs = {r.ref for r in store.records("handoff") if r.fields["experiment_id"] == experiment}
-        for verdict in verdicts:
-            if verdict.fields["handoff"] in refs:
-                print(f"  {verdict.record_id} {verdict.fields['phase']} {verdict.fields['overall']}")
+        for verdict in own:
+            print(f"  {verdict.record_id} {verdict.fields['phase']} {verdict.fields['overall']}")
+    if compact:
+        print(f"({compact} finished experiment{'s' if compact > 1 else ''} in one line each; use --all or "
+              "--experiment <ID> for all lines)")
     return 0
 
 
@@ -243,40 +284,97 @@ def cmd_git(args) -> int:
     return subprocess.run(command, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode
 
 
+def _refused_handovers(store: Store, actor: str) -> int:
+    """The HANDOVER_REFUSED events of this actor after its last HANDOVER."""
+    if not store.journal_path.exists():
+        return 0
+    count = 0
+    for line in reversed(store.journal_path.read_text(encoding="utf-8").splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("actor") != actor:
+            continue
+        if event.get("event") == "HANDOVER":
+            break
+        count += event.get("event") == "HANDOVER_REFUSED"
+    return count
+
+
+HANDOVER_REFUSALS = 2  # the third attempt passes with a warning: a rotation must not stop when the context is full
+
+
 def cmd_handover(args) -> int:
-    """Append a handover to the worklog of a tower and ask the executor daemon for a new session."""
+    """Write the handover of a tower and ask the executor daemon for a new session.
+
+    The draft becomes worklog/<tower>-summary.md, the one summary that the next session reads (researcher decision
+    2026-12-08: the handover text in the worklog and the summary file were two copies of one text). The earlier
+    summary and the session entries of the worklog move to archive/<tower>-log-<YYYY-MM>.md. A draft over
+    limits.handover_summary_chars is refused two times; the third attempt passes with a warning."""
     from datetime import datetime, timezone
     root = find_data_root(args.data_root)
+    store = Store(root)
     text = Path(args.file).read_text(encoding="utf-8").strip()
     if not text:
         raise RecordError("the handover draft is empty")
+    actor = args.tower.upper()
+    summary = root / "worklog" / f"{args.tower}-summary.md"
+    limit = store.limits()["handover_summary_chars"]
+    earlier = summary.read_text(encoding="utf-8").strip() if summary.exists() else ""
+    if len(text) < len(earlier) / 2 and _refused_handovers(store, actor) == 0:
+        # A tower that still follows the old rules writes a short handover note beside its summary file. Ask once,
+        # so that the note does not replace a full summary (researcher decision 2026-12-08, transition).
+        journal.append(store.journal_path, {"actor": actor, "event": "HANDOVER_REFUSED", "chars": len(text),
+                                            "earlier_summary_chars": len(earlier)})
+        raise RecordError(
+            f"the handover draft has {len(text)} characters and the current worklog/{summary.name} has {len(earlier)}. "
+            f"The draft replaces worklog/{summary.name}: it is the only summary that the next session reads. Write "
+            "the full summary in the draft (the current work and its state, running tasks, waiting messages, open "
+            "items, the next step, and the archive file names). Then run the command again. The harness accepts the "
+            "next attempt.")
+    if len(text) > limit:
+        refused = _refused_handovers(store, actor)
+        if refused < HANDOVER_REFUSALS:
+            journal.append(store.journal_path, {"actor": actor, "event": "HANDOVER_REFUSED", "chars": len(text),
+                                                "limit": limit})
+            raise RecordError(
+                f"the handover draft has {len(text)} characters; the limit is {limit} (limits.handover_summary_chars). "
+                f"The draft becomes worklog/{summary.name}, the only summary that the next session reads. Make "
+                "it shorter: move the entries about closed experiments and closed topics to archive/ (load the "
+                "harness-archive skill) and name the archive files. Then run the command again"
+                + (". The harness accepts the next attempt with a warning." if refused + 1 == HANDOVER_REFUSALS
+                   else "."))
+        journal.append(store.journal_path, {"actor": actor, "event": "SUMMARY_OVER_LIMIT", "chars": len(text),
+                                            "limit": limit})
+        print(f"warning: the handover has {len(text)} characters; the limit is {limit} (handover_summary_chars). "
+              "The next session must move the entries about closed experiments to archive/ first.")
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     worklog = root / "worklog" / f"{args.tower}.md"
     worklog.parent.mkdir(parents=True, exist_ok=True)
     moved = archive_worklog(root, args.tower, stamp)
+    if earlier:
+        moved = append_archive_log(root, args.tower, stamp, f"<!-- summary replaced at {stamp} -->\n\n"
+                                   f"## Summary before the handover {stamp}\n\n{earlier}")
+    summary.write_text(text + "\n", encoding="utf-8")
+    log = f"archive/{args.tower}-log-{stamp[:7]}.md"
     with worklog.open("a", encoding="utf-8") as handle:
-        handle.write(f"\n## Handover {stamp}\n\n{text}\n")
+        handle.write(f"\n## Handover {stamp}\n\nThe handover is worklog/{summary.name} ({len(text)} characters). "
+                     f"The earlier session entries and summaries are in {log}.\n")
     if moved:
-        print(f"moved the session entries of {worklog.name} to {moved.relative_to(root)}")
+        print(f"moved the session entries of {worklog.name} and the earlier summary to {moved.relative_to(root)}")
     request = root / "runtime" / "rotate" / f"{args.tower}.json"
     request.parent.mkdir(parents=True, exist_ok=True)
     request.write_text(json.dumps({"tower": args.tower, "requested_at": stamp}) + "\n", encoding="utf-8")
-    journal.append(Store(root).journal_path, {"actor": args.tower.upper(), "event": "HANDOVER",
-                                               "worklog": str(worklog.relative_to(root))})
-    rules = drafts.settings(Store(root).config())
+    journal.append(store.journal_path, {"actor": actor, "event": "HANDOVER",
+                                        "worklog": str(worklog.relative_to(root)),
+                                        "summary": str(summary.relative_to(root)), "chars": len(text)})
+    rules = drafts.settings(store.config())
     if args.tower in rules["prune_towers"] or args.tower.startswith(tower.FORK_PREFIX):
-        # After the worklog append: a draft that the new handover names stays.
-        _prune_drafts(root, args.tower, float(rules["keep_days"]), keep=(Path(args.file),), actor=args.tower.upper())
-    print(f"handover written to {worklog}. End your turn. The executor daemon starts a new session.")
-    summary = root / "worklog" / f"{args.tower}-summary.md"
-    limit = Store(root).limits()["handover_summary_chars"]
-    size = len(summary.read_text(encoding="utf-8")) if summary.exists() else 0
-    if size > limit:
-        # A warning, not a refusal: a rotation must not stop when the context is full.
-        journal.append(Store(root).journal_path, {"actor": args.tower.upper(), "event": "SUMMARY_OVER_LIMIT",
-                                                   "chars": size, "limit": limit})
-        print(f"warning: {summary.name} has {size} characters; the limit is {limit} (handover_summary_chars). "
-              "The next session must move the entries about closed experiments to archive/ first.")
+        # After the summary is written: a draft that the new handover names stays.
+        _prune_drafts(root, args.tower, float(rules["keep_days"]), keep=(Path(args.file),), actor=actor)
+    print(f"handover written to {summary}: the next session reads it as its summary. End your turn. "
+          "The executor daemon starts a new session.")
     return 0
 
 
@@ -313,6 +411,24 @@ def cmd_drafts(args) -> int:
     return 0
 
 
+def append_archive_log(root: Path, tower: str, stamp: str, text: str) -> Path:
+    """Append text to archive/<tower>-log-<YYYY-MM>.md. A new file gets a header and a line in archive/INDEX.md."""
+    target = root / "archive" / f"{tower}-log-{stamp[:7]}.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    new_file = not target.exists()
+    with target.open("a", encoding="utf-8") as handle:
+        if new_file:
+            handle.write(f"# {tower.upper()} worklog entries {stamp[:7]}\n\nMoved by `harness handover` at each "
+                         "session rotation. Records are the evidence.\n")
+        handle.write(f"\n{text}\n")
+    if new_file:
+        index = root / "archive" / "INDEX.md"
+        with index.open("a", encoding="utf-8") as handle:
+            handle.write(f"{target.name} | {tower.upper()} session entries | {stamp[:7]} | worklog entries and "
+                         f"summaries moved at each rotation | {tower} worklog log {stamp[:7]}\n")
+    return target
+
+
 def archive_worklog(root: Path, tower: str, stamp: str) -> Path | None:
     """Move the session entries of worklog/<tower>.md (everything after the header) to
     archive/<tower>-log-<YYYY-MM>.md, so that the worklog holds one session (researcher review
@@ -325,19 +441,7 @@ def archive_worklog(root: Path, tower: str, stamp: str) -> Path | None:
     if cut < 0 or not text[cut:].strip():
         return None
     header, entries = text[:cut].rstrip("\n") + "\n", text[cut:].strip("\n")
-    target = root / "archive" / f"{tower}-log-{stamp[:7]}.md"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    new_file = not target.exists()
-    with target.open("a", encoding="utf-8") as handle:
-        if new_file:
-            handle.write(f"# {tower.upper()} worklog entries {stamp[:7]}\n\nMoved by `harness handover` at each "
-                         "session rotation. Records are the evidence.\n")
-        handle.write(f"\n<!-- session entries moved at {stamp} -->\n\n{entries}\n")
-    if new_file:
-        index = root / "archive" / "INDEX.md"
-        with index.open("a", encoding="utf-8") as handle:
-            handle.write(f"{target.name} | {tower.upper()} session entries | {stamp[:7]} | worklog entries moved "
-                         f"at each rotation | {tower} worklog log {stamp[:7]}\n")
+    target = append_archive_log(root, tower, stamp, f"<!-- session entries moved at {stamp} -->\n\n{entries}")
     worklog.write_text(header, encoding="utf-8")
     return target
 
@@ -560,6 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("status", help="overview of experiments, tasks, results, and verdicts")
     p.add_argument("--experiment")
+    p.add_argument("--all", action="store_true", help="show all lines of the finished experiments too")
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("show", help="print a record by ID or reference")

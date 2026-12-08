@@ -69,7 +69,10 @@ def main() -> int:
           f"load the harness-writing skill, write the handover draft in "
           f"{root}/runtime/drafts/{args.tower}/handover.md, and run "
           f"'bin/harness handover {args.tower} {root}/runtime/drafts/{args.tower}/handover.md'. "
-          "Then end your turn. The harness starts a new session that reads your worklog.", file=sys.stderr)
+          f"The draft becomes {root}/worklog/{args.tower}-summary.md, the only summary that the next session "
+          "reads: write the full summary in it (the current work and its state, running tasks, waiting messages, "
+          "open items, the next step, and the archive file names), under limits.handover_summary_chars characters "
+          "(default 8000). Then end your turn. The harness starts a new session.", file=sys.stderr)
     return 2
 
 

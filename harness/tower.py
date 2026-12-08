@@ -420,16 +420,19 @@ def keepalive_held(tower: str, data_root: Path) -> bool:
 
 def rotation_prompt(tower: str, data_root: Path) -> str:
     worklog = data_root / "worklog"
+    # A hub tower (dt_main and its role forks) runs no experiment in the hub: it reads the silos (researcher
+    # decision 2026-12-08). The handover of the earlier session is the summary file (cmd_handover).
+    hub = tower == "dt_main" or tower in fork_roles(data_root)
+    overview = ("Run bin/harness silo list, bin/harness silo <N> status for each silo, and bin/harness messages "
+                "--last 20." if hub else "Run bin/harness status and bin/harness messages --last 20.")
     return (f"This is a new {tower.upper()} session after a context rotation. Your earlier session wrote a handover.\n"
-            f"1. Read {worklog}/{tower}-summary.md if it exists, and {data_root}/archive/INDEX.md. "
-            f"When the summary is longer than limits.handover_summary_chars, move the entries about closed "
-            "experiments to archive/ first (load the harness-archive skill).\n"
-            f"2. Read the last Handover section in {worklog}/{tower}.md.\n"
-            "3. Run bin/harness status and bin/harness messages --last 20.\n"
-            + (f"4. {(FORK_ROLES.get(tower) or ROLES[fork_roles(data_root)[tower]])[1]}\n"
+            f"1. Read {worklog}/{tower}-summary.md (the handover of your earlier session) and "
+            f"{data_root}/archive/INDEX.md.\n"
+            f"2. {overview}\n"
+            + (f"3. {(FORK_ROLES.get(tower) or ROLES[fork_roles(data_root)[tower]])[1]}\n"
                if tower in FORKS or tower in fork_roles(data_root) else
-               "4. Continue the open work. Start again each background wait for a task that has no result.\n")
-            + "5. Tell the researcher in Korean, with times in KST (UTC+9), that a new session started and what "
+               "3. Continue the open work. Start again each background wait for a task that has no result.\n")
+            + "4. Tell the researcher in Korean, with times in KST (UTC+9), that a new session started and what "
               "you continue.")
 
 
@@ -477,7 +480,8 @@ def open_fork(label: str, role: str, data_root: Path, full: bool = False, model:
         resume = main["sessionId"]
     prompt = (f"This is the fork {tower} of dt_main, with the role {role}. "
               + ("You continue a copy of the dt_main conversation. " if full else
-                 f"Read {worklog}/{tower}-summary.md and the last Handover section of {worklog}/{tower}.md. ")
+                 f"Read {worklog}/{tower}-summary.md (the dt_main handover) and {worklog}/{tower}.md (the "
+                 "entries of the current dt_main session). ")
               + "Do not continue the open work of dt_main. Tell the researcher in Korean that the fork started, "
                 "what context you have, and what your role is. Then wait for the researcher.")
     return start(tower, data_root, model, prompt, resume=resume)

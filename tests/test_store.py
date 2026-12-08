@@ -503,6 +503,39 @@ class StoreTest(unittest.TestCase):
         verdict = self.store.publish("verdict", markdown(front, body), "VT")
         self.assertEqual(verdict.fields["overall"], "VALID")
 
+    def test_status_shows_a_finished_experiment_in_one_line(self):
+        def status(*extra):
+            out = io.StringIO()
+            with mock.patch.object(sys, "stdout", out):
+                self.assertEqual(main(["--data-root", str(self.root), "status", *extra]), 0)
+            return out.getvalue()
+        handoff = self.publish_handoff()  # FULL_RUN, no verdict: open work, all lines
+        self.assertIn("budget R1", status())
+        front, body = parse("verdict", fixture("verdict_pre_run.md", HANDOFF_REF=handoff.ref))
+        report = self.store.publish("report", markdown(
+            {"kind": "report", "experiment_id": "VLM-OPSD-TRANSPLANT-001", "handoff": handoff.ref,
+             "commits": [COMMIT], "tasks": [], "results": []},
+            "## Changes\n\nx\n\n## Evidence\n\nx\n\n## Proposals\n\nNONE\n\n## Deviations\n\nNONE\n"), "ET")
+        implement = self.store.publish("handoff", edit_markdown(
+            fixture("handoff_transplant.md"), revision=2, predecessor=handoff.ref, authorization="IMPLEMENT_ONLY",
+            gates=[{"id": "G1", "phase": "POST_RUN", "check": "The code is reviewed."}]), "DT")
+        front.update(phase="POST_RUN", handoff=implement.ref, subject={"commit": COMMIT, "report": report.ref,
+                                                                       "results": []},
+                     gates=[{"id": "G1", "verdict": "VALID", "evidence": ["Read."]}])
+        self.store.publish("verdict", markdown(front, body), "VT")
+        text = status()
+        self.assertIn("VLM-OPSD-TRANSPLANT-001: R2 POST_RUN VALID, 0 tasks. Details: the handover summary", text)
+        self.assertNotIn("budget", text)
+        self.assertIn("1 finished experiment in one line", text)
+        self.assertIn("budget R2", status("--all"))
+        self.assertIn("budget R2", status("--experiment", "VLM-OPSD-TRANSPLANT-001"))
+        # an archived experiment names its DT archive file; the -et and -vt files do not count
+        (self.root / "archive").mkdir(exist_ok=True)
+        (self.root / "archive" / "INDEX.md").write_text(
+            "# Archive index\n\nVLM-OPSD-TRANSPLANT-001-et.md | x | x | x | x\n"
+            "VLM-OPSD-TRANSPLANT-001.md | VLM-OPSD-TRANSPLANT-001 | 2026-12 | Result. | words\n")
+        self.assertIn("Details: archive/VLM-OPSD-TRANSPLANT-001.md", status())
+
     def test_ref_format(self):
         with self.assertRaises(RecordError):
             parse_ref("TASK-X-001")

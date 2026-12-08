@@ -136,7 +136,11 @@ class RotationTest(unittest.TestCase):
         draft.write_text("Current work: task 32 runs.")
         with mock.patch.object(sys, "stdout", io.StringIO()):
             self.assertEqual(main(["--data-root", str(self.root), "handover", "et", str(draft)]), 0)
-        self.assertIn("## Handover", (self.root / "worklog" / "et.md").read_text())
+        worklog = (self.root / "worklog" / "et.md").read_text()
+        self.assertIn("## Handover", worklog)
+        self.assertIn("worklog/et-summary.md", worklog)
+        self.assertNotIn("task 32 runs", worklog)  # one copy: the draft is the summary
+        self.assertEqual((self.root / "worklog" / "et-summary.md").read_text(), "Current work: task 32 runs.\n")
         self.assertTrue((self.root / "runtime" / "rotate" / "et.json").exists())
         self.assertEqual(self.guard(5000)[0], 0)  # handover written: the stop is allowed
 
@@ -185,7 +189,8 @@ class RotationTest(unittest.TestCase):
             self.assertEqual(main(["--data-root", str(self.root), "handover", "dt", str(draft)]), 0)
         self.assertEqual(len(list((self.root / "archive").glob("dt-log-*.md"))), 1)
         self.assertIn("did C", logs[0].read_text())
-        self.assertIn("Handover one.", logs[0].read_text())  # the earlier handover moved too
+        self.assertIn("Handover one.", logs[0].read_text())  # the earlier summary (the first handover) moved too
+        self.assertIn("## Summary before the handover", logs[0].read_text())
         self.assertEqual((self.root / "archive" / "INDEX.md").read_text().count(logs[0].name), 1)
 
     def _old(self, path: Path, text: str = "x", days: float = 10) -> Path:
@@ -324,17 +329,45 @@ class RotationTest(unittest.TestCase):
             self.assertEqual(main(["--data-root", str(self.root), "drafts", "prune", "dt", "--keep-days", "30"]), 0)
         self.assertTrue(dt_old.exists())  # 10 days old, younger than 30
 
-    def test_handover_warns_when_the_summary_is_over_the_limit(self):
+    def test_handover_refuses_a_long_draft_two_times(self):
         (self.root / "worklog").mkdir(exist_ok=True)
-        (self.root / "worklog" / "et-summary.md").write_text("x" * 9000)
         draft = self.root / "h.md"
-        draft.write_text("Handover text.")
-        out = io.StringIO()
-        with mock.patch.object(sys, "stdout", out):
-            self.assertEqual(main(["--data-root", str(self.root), "handover", "et", str(draft)]), 0)
-        self.assertIn("handover_summary_chars", out.getvalue())
+        draft.write_text("x" * 9000)
+        def handover():
+            out = io.StringIO()
+            with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", out):
+                return main(["--data-root", str(self.root), "handover", "et", str(draft)]), out.getvalue()
+        code, text = handover()
+        self.assertNotEqual(code, 0)
+        self.assertIn("handover_summary_chars", text)
+        self.assertFalse((self.root / "runtime" / "rotate" / "et.json").exists())
+        code, text = handover()
+        self.assertNotEqual(code, 0)
+        self.assertIn("accepts the next attempt", text)
+        code, text = handover()  # the third attempt passes: a full context must not stop the rotation
+        self.assertEqual(code, 0)
+        self.assertIn("warning", text)
+        self.assertEqual(len((self.root / "worklog" / "et-summary.md").read_text()), 9001)
         events = [json.loads(l)["event"] for l in (self.root / "journal.jsonl").read_text().splitlines() if l.strip()]
+        self.assertEqual(events.count("HANDOVER_REFUSED"), 2)
         self.assertIn("SUMMARY_OVER_LIMIT", events)
+        code, _ = handover()  # the count starts again after a handover
+        self.assertNotEqual(code, 0)
+
+    def test_handover_asks_once_before_a_short_draft_replaces_the_summary(self):
+        (self.root / "worklog").mkdir(exist_ok=True)
+        (self.root / "worklog" / "dt-summary.md").write_text("Full summary. " * 300)
+        draft = self.root / "h.md"
+        draft.write_text("Short note.")
+        err = io.StringIO()
+        with mock.patch.object(sys, "stdout", io.StringIO()), mock.patch.object(sys, "stderr", err):
+            self.assertNotEqual(main(["--data-root", str(self.root), "handover", "dt", str(draft)]), 0)
+        self.assertIn("replaces worklog/dt-summary.md", err.getvalue())
+        self.assertTrue((self.root / "worklog" / "dt-summary.md").read_text().startswith("Full summary."))
+        with mock.patch.object(sys, "stdout", io.StringIO()):
+            self.assertEqual(main(["--data-root", str(self.root), "handover", "dt", str(draft)]), 0)
+        self.assertEqual((self.root / "worklog" / "dt-summary.md").read_text(), "Short note.\n")
+        self.assertIn("Full summary.", next((self.root / "archive").glob("dt-log-*.md")).read_text())
 
     def test_executor_rotates_an_idle_tower(self):
         request = self.root / "runtime" / "rotate" / "et.json"
@@ -515,6 +548,13 @@ class ForkTest(unittest.TestCase):
         (self.root / "config.json").write_text(json.dumps({"towers": {"models": {"dt": "fable"}}}))
         self.assertEqual(tower.tower_model("dt2", self.root), "fable")  # follows DT unless set
         self.assertNotIn("background wait", tower.rotation_prompt("dt2", self.root))
+        prompt = tower.rotation_prompt("dt", self.root)
+        self.assertIn("dt-summary.md (the handover of your earlier session)", prompt)
+        self.assertNotIn("Handover section", prompt)
+        self.assertIn("Run bin/harness status", prompt)
+        hub = tower.rotation_prompt("dt_main", self.root)  # a hub tower reads the silos, not the hub status
+        self.assertIn("bin/harness silo <N> status", hub)
+        self.assertNotIn("bin/harness status", hub)
 
     def test_remote_control_flag_and_link(self):
         from harness import tower

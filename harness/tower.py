@@ -139,6 +139,16 @@ def tower_model(tower: str, data_root: Path) -> str:
         if models.get(name):
             return models[name]
     return DEFAULT_TOWER_MODEL
+
+
+def subagent_model(tower: str, data_root: Path) -> str:
+    """The model of the subagents of a tower: towers.subagent_models[<tower>], then towers.subagent_model, then
+    the tower model."""
+    config = tower_config(data_root)
+    return ((config.get("subagent_models") or {}).get(tower) or config.get("subagent_model")
+            or tower_model(tower, data_root))
+
+
 # Files that the Claude Code sandbox covers in the working directory (list from Claude Code 2.1.294).
 # bubblewrap fails when it must create one of them itself and part of the directory is read-only.
 SANDBOX_PLACEHOLDERS = (".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".zshrc", ".zprofile",
@@ -169,12 +179,16 @@ def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path
         filesystem["denyWrite"] = [p for p in filesystem["denyWrite"] if p != str(repo)] + sorted(
             str(entry) for entry in repo.iterdir() if entry.name not in SANDBOX_PLACEHOLDERS + SANDBOX_PLACEHOLDER_DIRS)
     model = tower_model(tower, data_root)
+    subagent = subagent_model(tower, data_root)
     settings["env"] = {
         **settings.get("env", {}),
         "HARNESS_DATA_ROOT": str(data_root),
-        # Subagents use the model of their tower, whatever the Agent tool asks for.
-        "CLAUDE_CODE_SUBAGENT_MODEL": MODEL_IDS.get(model, model),
+        # Subagents use towers.subagent_model (default: the model of their tower), whatever the Agent tool
+        # asks for. A fork subagent is exempt from the forced model, so forks are off when the two differ
+        # (researcher decision 2026-12-08: Fable subagents of dt_main and VT used tokens too fast).
+        "CLAUDE_CODE_SUBAGENT_MODEL": MODEL_IDS.get(subagent, subagent),
         "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "1",
+        **({"CLAUDE_CODE_FORK_SUBAGENT": "0"} if subagent != model else {}),
         # Background calls (title and similar) and the haiku alias also use Opus or stronger.
         "ANTHROPIC_DEFAULT_HAIKU_MODEL": tower_config(data_root).get("background_model", DEFAULT_BACKGROUND_MODEL),
     }

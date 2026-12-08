@@ -173,6 +173,17 @@ class TowerCommandTest(unittest.TestCase):
             self.assertEqual(tower_model("et", root), "opus")
             env = json.loads(render_settings("vt", root).read_text())["env"]
             self.assertEqual(env["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-fable-5-1")
+            self.assertNotIn("CLAUDE_CODE_FORK_SUBAGENT", env)
+            # towers.subagent_model: a Fable tower with Opus subagents; forks are off (a fork keeps the tower model)
+            (root / "config.json").write_text(json.dumps({"towers": {"models": {"vt": "fable"},
+                                                                     "subagent_model": "opus",
+                                                                     "subagent_models": {"et": "fable"}}}))
+            env = json.loads(render_settings("vt", root).read_text())["env"]
+            self.assertEqual(env["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-opus-5-5")
+            self.assertEqual(env["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"], "1")
+            self.assertEqual(env["CLAUDE_CODE_FORK_SUBAGENT"], "0")
+            env = json.loads(render_settings("et", root).read_text())["env"]
+            self.assertEqual(env["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-fable-5-1")  # the per-tower entry wins
 
     def test_resume_adds_session_and_snapshot_off(self):
         from harness import tower

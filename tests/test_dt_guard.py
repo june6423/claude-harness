@@ -56,6 +56,15 @@ class GuardTest(unittest.TestCase):
                              "message": {"content": f"좋아요.  {APPROVAL}  진행하세요"}})
         self.assertEqual(self.run_guard(self.publish_event(t))[0], 0)
 
+    def test_researcher_approval_typed_mid_turn_passes(self):
+        self.draft.write_text(handoff())
+        def queued(kind, **extra):
+            return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": f"좋아요. {APPROVAL}",
+                                                         "commandMode": "prompt", "origin": {"kind": kind}, **extra}}
+        self.assertEqual(self.run_guard(self.publish_event(self.transcript(queued("human", humanTurn=True))))[0], 0)
+        # a peer message absorbed in the same way is never researcher input
+        self.assertEqual(self.run_guard(self.publish_event(self.transcript(queued("peer", isMeta=True))))[0], 2)
+
     def test_design_override_must_be_researcher_text(self):
         override = "VT 지적(DQ2, DQ4)을 알고 진행한다."
         text = handoff().replace('"full_run_condition": "NONE"',

@@ -55,6 +55,16 @@ def researcher_messages(transcript_path: str) -> list[str]:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            attachment = entry.get("attachment") if entry.get("type") == "attachment" else None
+            if isinstance(attachment, dict) and attachment.get("type") == "queued_command":
+                # A message that the researcher types while the tower works is absorbed into the running turn.
+                # The transcript keeps it only as a queued_command attachment (seen 2026-12-09: the approval of
+                # MASKON-001 was refused). A peer message has origin kind "peer" and isMeta, so it never counts.
+                origin = attachment.get("origin") or {}
+                if (origin.get("kind") == "human" and attachment.get("commandMode") == "prompt"
+                        and not attachment.get("isMeta") and isinstance(attachment.get("prompt"), str)):
+                    messages.append(attachment["prompt"])
+                continue
             if entry.get("type") != "user" or not typed_by_researcher(entry):
                 continue
             content = (entry.get("message") or {}).get("content")

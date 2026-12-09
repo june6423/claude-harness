@@ -563,6 +563,9 @@ class ForkTest(unittest.TestCase):
         command = tower.start_command("dt2", self.root)
         self.assertEqual(command[command.index("--remote-control") + 1], "dt2")
         self.assertNotIn("--remote-control", tower.start_command("et", self.root))
+        # the settings turn Remote Control off for a tower outside the list (the user settings may turn it on)
+        self.assertIs(json.loads(tower.render_settings("et", self.root).read_text())["remoteControlAtStartup"], False)
+        self.assertIs(json.loads(tower.render_settings("dt2", self.root).read_text())["remoteControlAtStartup"], True)
         (self.root / "config.json").write_text(json.dumps({"towers": {"remote_control": True}}))
         self.assertIn("--remote-control", tower.start_command("et", self.root))
         jobs = self.root / "jobs"

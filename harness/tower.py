@@ -178,6 +178,10 @@ def render_settings(tower: str, data_root: Path, repo: Path = REPO_ROOT) -> Path
         filesystem = settings["sandbox"]["filesystem"]
         filesystem["denyWrite"] = [p for p in filesystem["denyWrite"] if p != str(repo)] + sorted(
             str(entry) for entry in repo.iterdir() if entry.name not in SANDBOX_PLACEHOLDERS + SANDBOX_PLACEHOLDER_DIRS)
+    # The user settings can turn Remote Control on for every session (remoteControlAtStartup). The --settings
+    # layer is above them, so set it for each tower from towers.remote_control (researcher request 2026-12-09:
+    # only the dt of each silo on the phone).
+    settings["remoteControlAtStartup"] = remote_control(tower, data_root)
     model = tower_model(tower, data_root)
     subagent = subagent_model(tower, data_root)
     settings["env"] = {

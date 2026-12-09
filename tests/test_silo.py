@@ -151,7 +151,11 @@ class SiloTest(unittest.TestCase):
         self.assertFalse([r for r in dt["allow"] if r.startswith(f"Edit(/{self.hub}/")])  # read, not write
         main = json.loads(tower.render_settings("dt_main", self.hub).read_text())["permissions"]
         self.assertIn(str(s1), main["additionalDirectories"])
-        self.assertIn(f"{self.hub}/archive/INDEX.md", tower.render_rules("dt", s1).read_text())
+        self.assertIn("Bash(bin/harness silo * publish handoff *)", main["deny"])  # the dt of the silo publishes
+        dt_rules = tower.render_rules("dt", s1).read_text()
+        self.assertIn(f"{self.hub}/archive/INDEX.md", dt_rules)
+        self.assertIn("experiment brief", dt_rules)
+        self.assertIn("approves them in the session of that dt", dt_rules)
         (self.hub / "archive" / "VLM-OLD-001.md").write_text("# VLM-OLD-001\n\n## Result\n\nThe teacher views helped.\n")
         out = io.StringIO()
         with mock.patch.object(sys, "stdout", out):

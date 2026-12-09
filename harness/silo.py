@@ -193,8 +193,8 @@ def start_silo(hub_root: Path, number: int) -> list[dict]:
     for name in ("vt", "et", "dt"):
         prompt = (f"This is the first {name.upper()} session of silo {number} of the project {entry['project']}. "
                   f"Read <data-root>/worklog/{name}-summary.md if it exists, the silo section of your rules, and "
-                  f"{hub_root}/state/PROJECT_STATE.md. Run bin/harness status. Then wait: dt_main of the hub "
-                  "publishes the handoffs of this silo.")
+                  f"{hub_root}/state/PROJECT_STATE.md. Run bin/harness status. Then wait for an experiment brief "
+                  "from dt_main of the hub or for a message of the researcher.")
         sessions.append(tower.start(name, root, prompt=prompt.replace("<data-root>", str(root))))
     return sessions
 

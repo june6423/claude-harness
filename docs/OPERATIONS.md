@@ -102,7 +102,7 @@ bin/harness fork list                                        # 열린 fork와 �
 bin/harness fork close lit                                   # fork 닫기 (기록은 남음)
 ```
 
-- 실험 승인은 dt_main에서 합니다. dt_main이 승인된 handoff를 해당 silo에 게시하고 silo의 DT에게 넘깁니다.
+- dt_main은 연구자와 무엇을 어느 silo에서 할지 정하고, 실험 개요(`archive/reports/<날짜>_<실험ID>_brief_dt_main.md`)를 silo의 dt에게 넘깁니다. handoff 초안 작성, 설계 검토, 게시는 silo의 dt가 합니다. **실험 승인은 해당 silo의 dt 세션에서** 합니다(휴대폰 Remote Control). (2026-12-09부터)
 - silo는 자기 접두사(`vad/sN/`) 브랜치에만 push하고, 서버에서도 자기 checkout(`harness-vad-sN/<repo>`)과 배정된 GPU만 씁니다.
 - fork의 결과는 `archive/reports/` 문서(이름 끝 `_main_<이름>`)로 남습니다. dt_main에 반영하려면 dt_main에게 그 문서를 읽으라고 말해 주세요. fork는 dt_main에게 메시지를 보낼 수 없어, 본류를 방해하지 않습니다.
 - 열 수 있는 fork는 최대 3개입니다.

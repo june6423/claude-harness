@@ -264,7 +264,9 @@ def silo_section(tower: str, data_root: Path) -> str | None:
     lines = [f"# Silo {entry['cycle']} of project {entry['project']}", "",
              f"This data root is the silo `{entry['project']}/{entry['cycle']}`. The project hub is `{hub_root}`. "
              f"The main tower of the project is the session `{main}`. The researcher plans the experiments with "
-             f"`{main}`, and `{main}` publishes their handoffs in this data root.",
+             f"`{main}`. `{main}` gives the dt of this silo an experiment brief. The dt of this silo writes, "
+             "reviews, and publishes the handoffs in this data root, and the researcher approves them in the session "
+             "of that dt.",
              f"Your session is `{names[tower]}`. The towers of this silo are "
              + ", ".join(f"`{names[t]}`" for t in CYCLE_TOWERS) + ".",
              "Send cross-session messages only to the towers of this silo"
@@ -278,8 +280,14 @@ def silo_section(tower: str, data_root: Path) -> str | None:
     if prefix:
         lines.append(f"Push only branches that start with `{prefix}`. The harness refuses another branch.")
     if tower == "dt":
+        lines.append(f"When `{main}` sends you an experiment brief (a file in `{hub_root}/archive/reports/`), plan the "
+                     "experiment from it: write the handoff (DT rules 27 to 30), ask the vt of this silo for the DESIGN "
+                     "verdict (DT rules 75 to 81), and ask the researcher in this session for the approval. When the "
+                     f"brief does not answer a research question, ask the researcher in this session, not `{main}`. "
+                     "Use the experiment ID of the brief.")
         lines.append(f"Send `{main}` a message only at these events (DT rule 24a): a QUESTION for a decision of "
-                     f"the researcher or of `{main}`, VERDICT_READY for a DESIGN or a NOT_VALID verdict, the end or "
+                     f"the researcher or of `{main}`, HANDOFF_READY when a handoff is APPROVED, VERDICT_READY for a "
+                     "NOT_VALID verdict, the end or "
                      "the failure of a FULL task, and a STATUS with the result references when an experiment of "
                      f"this silo closes. Do not send `{main}` a STATUS at other points, such as a pilot start, a FULL "
                      f"start, or a VALID PRE_RUN verdict, even when a handoff asks for it: `{main}` reads "

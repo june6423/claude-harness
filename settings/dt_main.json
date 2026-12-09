@@ -93,7 +93,8 @@
       "Bash(git * push)",
       "Bash(git * push *)",
       "Bash(bin/harness fork *)",
-      "Bash(bin/harness alloc sync*)"
+      "Bash(bin/harness alloc sync*)",
+      "Bash(bin/harness silo * publish handoff *)"
     ]
   },
   "sandbox": {

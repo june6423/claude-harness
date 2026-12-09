@@ -110,6 +110,7 @@ refs: <reference>, ... | NONE
 <STE body>
 ```
 
+24a. Each message starts a turn of the receiver, and that turn reads the full context of the receiver. So send a message only when the receiver must act: a record to read (HANDOFF_READY, REPORT_READY, REVIEW_REQUEST, VERDICT_READY), a QUESTION, an ANSWER, or a STATUS for an event in this rule. Do not send a message to report progress, to confirm that you received a message, or to tell a plan. Write these in your worklog. When you have two or more items for one tower, send them in one message (researcher decision 2026-12-08: messages started about one third of the tower tokens). Send STATUS to ET only for a cancel (rule 44a), a stop of the work, or a change of the plan. Do not ask ET for STATUS messages at progress points: read `bin/harness status` and the records, and wait with `bin/harness wait` (rule 26a).
 25. After you publish an APPROVED handoff, send HANDOFF_READY to `et` with the handoff reference.
 26. You can read fetched outputs in `<data-root>/artifacts/`. Accept a result only with a VALID POST_RUN verdict from VT (rule 8 and decision D5).
 26a. To wait for the result of a task, run `bin/harness wait <task-id> --timeout-minutes <minutes>` alone in a Bash call with `run_in_background`. Then end the turn. The harness can rotate a session that waits in the background.

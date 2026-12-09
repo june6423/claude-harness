@@ -49,6 +49,7 @@ refs: <reference>, ... | NONE
 <STE body>
 ```
 
+18a. Each message starts a turn of the receiver, and that turn reads the full context of the receiver. So send a message only when the receiver must act: a record to read (HANDOFF_READY, REPORT_READY, REVIEW_REQUEST, VERDICT_READY), a QUESTION, an ANSWER, or a STATUS for an event in this rule. Do not send a message to report progress, to confirm that you received a message, or to tell a plan. Write these in your worklog. When you have two or more items for one tower, send them in one message (researcher decision 2026-12-08: messages started about one third of the tower tokens). Send STATUS only when a review stops: missing evidence or a refused record.
 19. After you publish a verdict, send VERDICT_READY to `et` and `dt` with the verdict reference.
 20. Do not run inline code such as `python3 -c`. Write each check in a file in your scratch directory. Then run the file.
 21. Run a `bin/harness` command alone in its Bash call: no `cd`, pipe, or redirection such as `2>&1` around it. With these additions the command runs inside the sandbox, where it has no permission. Other commands (grep, python3 on a file, pytest on a local copy) can use pipes; the sandbox is their boundary. Use absolute paths and `git -C <repository path>`.

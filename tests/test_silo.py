@@ -118,7 +118,11 @@ class SiloTest(unittest.TestCase):
         self.assertIn("`dt_main`", dt_rules)
         self.assertIn("vad/s1/", dt_rules)
         self.assertIn("from dt and vt only", dt_rules)
-        self.assertNotIn("from dt and vt only", tower.render_rules("et", s1).read_text())
+        self.assertIn("a message only at these events", dt_rules)  # no progress STATUS to dt_main
+        self.assertIn("24a. Each message starts a turn of the receiver", dt_rules)
+        et_rules = tower.render_rules("et", s1).read_text()
+        self.assertNotIn("from dt and vt only", et_rules)
+        self.assertIn("38a. Each message starts a turn of the receiver", et_rules)
         self.assertEqual(tower.render_rules("dt_main", self.hub).read_text().count("# dt_main rules"), 1)
         config = json.loads((self.hub / "config.json").read_text())
         config["towers"]["forks"] = {"slides": {"role": "slides"}}

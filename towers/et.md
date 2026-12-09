@@ -103,6 +103,7 @@ refs: <reference>, ... | NONE
 <STE body>
 ```
 
+38a. Each message starts a turn of the receiver, and that turn reads the full context of the receiver. So send a message only when the receiver must act: a record to read (HANDOFF_READY, REPORT_READY, REVIEW_REQUEST, VERDICT_READY), a QUESTION, an ANSWER, or a STATUS for an event in this rule. Do not send a message to report progress, to confirm that you received a message, or to tell a plan. Write these in your worklog. When you have two or more items for one tower, send them in one message (researcher decision 2026-12-08: messages started about one third of the tower tokens). Send STATUS to DT only when the work stops: a budget refusal (rule 58), a failure that you cannot recover within the handoff, a fallback row that tells you to report, or a cancel. DT sees task results with `bin/harness wait` and `bin/harness status`, so do not send a STATUS for a task that started or finished. When DT asked for a value at a point, put it in the next REPORT_READY or QUESTION, unless DT needs it to decide before that.
 39. Before a FULL run, publish a report. Then send REVIEW_REQUEST to `vt` with the report reference and the commit.
 40. A FULL task needs `pre_run_verdict`: the reference of a VALID PRE_RUN verdict for the same commit and handoff.
 41. After a run, publish a report. Then send REVIEW_REQUEST to `vt` and REPORT_READY to `dt`.

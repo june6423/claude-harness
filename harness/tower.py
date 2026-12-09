@@ -274,8 +274,12 @@ def silo_section(tower: str, data_root: Path) -> str | None:
     if prefix:
         lines.append(f"Push only branches that start with `{prefix}`. The harness refuses another branch.")
     if tower == "dt":
-        lines.append(f"When an experiment of this silo closes, send its result references to `{main}` as a "
-                     "STATUS message. dt_main keeps the project narrative in the hub. Keep "
+        lines.append(f"Send `{main}` a message only at these events (DT rule 24a): a QUESTION for a decision of "
+                     f"the researcher or of `{main}`, VERDICT_READY for a DESIGN or a NOT_VALID verdict, the end or "
+                     "the failure of a FULL task, and a STATUS with the result references when an experiment of "
+                     f"this silo closes. Do not send `{main}` a STATUS at other points, such as a pilot start, a FULL "
+                     f"start, or a VALID PRE_RUN verdict, even when a handoff asks for it: `{main}` reads "
+                     "`bin/harness silo <N> status`. dt_main keeps the project narrative in the hub. Keep "
                      "`state/PROJECT_STATE.md` of this silo for the experiments of this silo only.")
     return "\n".join(lines) + "\n"
 

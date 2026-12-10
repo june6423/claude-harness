@@ -130,6 +130,39 @@ class Executor:
         return [task_id for task_id in self.store.ids("task")
                 if f"RESULT-{task_id}" not in done and not self.paths.claim(task_id).exists()]
 
+    def active_slot_tasks(self) -> dict[tuple[str, str], list[str]]:
+        """slot -> the run tasks without a result that hold it."""
+        slots: dict[tuple[str, str], list[str]] = {}
+        for claim in self.paths.claims.glob("*.json"):
+            data = read_json(claim)
+            if data.get("slot") and not self.store.path_of(f"RESULT-{data['task_id']}").exists():
+                slots.setdefault(tuple(data["slot"]), []).append(data["task_id"])
+        return slots
+
+    def may_share_slot(self, fields: dict[str, Any], running: list[str]) -> bool:
+        """True when a run task can start beside the running tasks of its slot (researcher decision 2026-12-10).
+
+        The worker checks out the task commit in the one server checkout of the slot, so a task with another commit
+        would change the code under a running job: it waits. A task with the same commit changes nothing. It starts
+        when each running task of the slot has that commit and is past its preflight (no two git checkouts at the
+        same time), and when each task names its GPUs (gpu.devices or CUDA_VISIBLE_DEVICES) without overlap."""
+        from .allocation import task_gpus
+        gpus, _ = task_gpus(fields)
+        if not gpus:
+            return False
+        used = set(gpus)
+        for task_id in running:
+            other = self.store.load(task_id).fields
+            if other.get("commit") != fields.get("commit"):
+                return False
+            if read_json(self.paths.receipt(task_id)).get("phase") not in ("LAUNCHED", "FINALIZING"):
+                return False
+            other_gpus, _ = task_gpus(other)
+            if not other_gpus or used & set(other_gpus):
+                return False
+            used |= set(other_gpus)
+        return True
+
     def active_slots(self) -> set[tuple[str, str]]:
         slots = set()
         for claim in self.paths.claims.glob("*.json"):
@@ -227,13 +260,13 @@ class Executor:
                 journal.append(self.store.journal_path, {"actor": "EXECUTOR", "event": "WORKER_RESTARTED",
                                                          "task": task_id})
                 started.append(task_id)
-        busy = self.active_slots()
+        busy = self.active_slot_tasks()
         for task_id in self.pending():
             task = self.store.load(task_id).fields
             slot = (task.get("server"), task.get("repo")) if task.get("mode") in ("run", "allocate-run") else None
             if self.store.cancel_of(task_id):
                 slot = None  # the worker only writes the CANCELLED result; it does not use the checkout
-            if slot and slot in busy:
+            if slot and busy.get(slot) and not self.may_share_slot(task, busy[slot]):
                 continue
             claim = self.paths.claim(task_id)
             try:
@@ -247,7 +280,7 @@ class Executor:
             write_json(claim, data)
             journal.append(self.store.journal_path, {"actor": "EXECUTOR", "event": "CLAIMED", "task": task_id})
             if slot:
-                busy.add(slot)
+                busy.setdefault(slot, []).append(task_id)
             started.append(task_id)
         return started
 

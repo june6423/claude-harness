@@ -276,6 +276,33 @@ class ExecutorTest(unittest.TestCase):
         for task in (running, queued):
             self.assertEqual(self.store.load(f"RESULT-{task.record_id}").fields["outcome"], "CANCELLED")
 
+    def test_same_commit_tasks_share_a_slot_on_other_gpus(self):
+        running = self.task("scripts/slow.sh", name="a", timeout_seconds=600, env={"CUDA_VISIBLE_DEVICES": "0"})
+        beside = self.task("scripts/ok.sh", name="b", env={"CUDA_VISIBLE_DEVICES": "1"})
+        overlap = self.task("scripts/ok.sh", name="c", env={"CUDA_VISIBLE_DEVICES": "0"})
+        unnamed = self.task("scripts/ok.sh", name="d")
+        executor = Executor(self.store)
+        self.assertEqual(executor.step(), [running.record_id])
+        # a running task that has not passed its preflight (no LAUNCHED receipt) keeps the slot
+        with mock.patch.object(executor.paths, "receipt", return_value=self.out / "no-receipt.json"):
+            self.assertFalse(executor.may_share_slot(beside.fields, [running.record_id]))
+        deadline = time.time() + 30
+        while time.time() < deadline and read_json(executor.paths.receipt(running.record_id)).get("phase") != "LAUNCHED":
+            time.sleep(0.2)
+        # same commit, other GPU: starts; same GPU or no GPU named: waits
+        self.assertEqual(executor.step(), [beside.record_id])
+        self.assertEqual(executor.step(), [])
+        for task in (overlap, unnamed):
+            self.cancel(task)
+        self.cancel(running)
+        deadline = time.time() + 30
+        while time.time() < deadline and not all(self.store.path_of(f"RESULT-{t.record_id}").exists()
+                                                  for t in (running, beside, overlap, unnamed)):
+            executor.step()
+            time.sleep(0.3)
+        self.assertEqual(self.store.load(f"RESULT-{beside.record_id}").fields["outcome"], "PASS")
+        self.assertEqual(self.store.load(f"RESULT-{running.record_id}").fields["outcome"], "CANCELLED")
+
     def test_unknown_container_is_rejected(self):
         result = self.run_task(runtime={"container": "other"})
         self.assertEqual(result["outcome"], "REJECTED")

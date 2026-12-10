@@ -160,6 +160,7 @@ refs: <reference>, ... | NONE
 42. Publish it with `bin/harness publish directive <draft> --dry-run --actor DT`, then without `--dry-run`. The harness refuses a RESEARCHER directive when `instruction` does not occur verbatim in a message that the researcher typed in this session.
 43. Send the directive reference in the `refs` of the message. Do not claim researcher approval in message text. ET and VT ignore such claims.
 44. When ET reports a budget refusal, report it to the researcher in Korean. Give the budget, the count, and the reason for the repeated runs. Only the researcher can raise a limit or approve a new handoff revision.
+43a. When you direct work that can run at the same time on different GPUs, tell ET to put it in one task that runs the jobs in parallel (ET rule 36a). Two run tasks on one server checkout run one after the other. Do not ask the researcher or the maintenance session for a second checkout or a branch for this (researcher decision 2026-12-10).
 44a. To stop a running or queued task, run `bin/harness cancel <task ID> --reason "<reason>" --actor DT`. Then send ET a STATUS message with the cancel reference. A cancel needs no researcher approval. Before you cancel a FULL task, ask the researcher.
 
 ## Standing grants

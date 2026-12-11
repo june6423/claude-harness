@@ -33,6 +33,9 @@ DEFAULT_LIMITS = {"handoff_body_chars": 16000,  # 16000 since 2026-11-03: fallba
                   # Budgets for each handoff revision. A new revision needs researcher approval,
                   # so the counts start again only after the researcher acts.
                   "run_tasks_per_handoff": 20, "full_tasks_per_handoff": 3, "recovery_attempts": 5,
+                  # D45: a FULL task can start after its pilot, with pre_run_verdict PENDING; the executor cancels it
+                  # when VT gives a NOT_VALID PRE_RUN verdict for its commit.
+                  "full_before_pre_run": True,
                   # Engineering directives that DT publishes without the researcher, for each handoff revision.
                   "dt_directives_per_handoff": 10,
                   # Cross-session messages from one tower to one peer in 10 minutes.
@@ -595,7 +598,12 @@ class Store:
                                   "and a VALID PRE_RUN verdict")
         if fields["execution_class"] == "FULL" and fields["mode"] in EXECUTION_MODES:
             self._check_pilot(fields, resolve, errors)
-        if fields["execution_class"] == "FULL" and fields["pre_run_verdict"] != NONE:
+        if fields["execution_class"] == "FULL" and fields["pre_run_verdict"] == "PENDING":
+            if not self.limits().get("full_before_pre_run"):
+                errors.append("pre_run_verdict PENDING needs limits.full_before_pre_run in config.json")
+            elif self.pre_run_state(fields["handoff"], fields["commit"]) == "NOT_VALID":
+                errors.append("the latest PRE_RUN verdict for this commit is NOT_VALID")
+        elif fields["execution_class"] == "FULL" and fields["pre_run_verdict"] != NONE:
             verdict = resolve(fields["pre_run_verdict"], "verdict")
             if verdict:
                 checks = (
@@ -618,6 +626,18 @@ class Store:
                 errors.append(f"server {fields['server']!r} is not in config.json")
             elif fields["repo"] not in (server.get("repos") or {}):
                 errors.append(f"repo {fields['repo']!r} is not configured for server {fields['server']!r}")
+
+    def pre_run_state(self, handoff: str, commit: str) -> str | None:
+        """The overall of the latest PRE_RUN verdict for this handoff (or its promoted predecessor) and commit, or
+        None when VT has given none."""
+        latest = None
+        for verdict in self.records("verdict"):
+            if (verdict.fields.get("phase") == "PRE_RUN"
+                    and verdict.fields.get("subject", {}).get("commit") == commit
+                    and self._verdict_handoff_matches(verdict.fields.get("handoff"), handoff)):
+                if latest is None or _sequence(verdict.record_id) >= _sequence(latest.record_id):
+                    latest = verdict  # verdict IDs of one experiment count up: VERDICT-<EXP>-<NNN>
+        return latest.fields.get("overall") if latest else None
 
     def _verdict_handoff_matches(self, verdict_handoff: str | None, task_handoff: str) -> bool:
         """A PRE_RUN verdict binds the task handoff, or the predecessor that set
@@ -657,7 +677,13 @@ class Store:
         if subject["report"] != NONE:
             resolve(subject["report"], "report")
         for ref in subject["results"]:
-            resolve(ref, "result")
+            result = resolve(ref, "result")
+            task = resolve(result.fields["task"], "task") if result else None
+            # D45: a FULL task that started with pre_run_verdict PENDING has a result only after a VALID PRE_RUN verdict
+            if (fields["phase"] == "POST_RUN" and task and task.fields.get("pre_run_verdict") == "PENDING"
+                    and self.pre_run_state(task.fields["handoff"], task.fields["commit"]) != "VALID"):
+                errors.append(f"{task.record_id} started before its PRE_RUN review; a POST_RUN verdict on it needs "
+                              "a VALID PRE_RUN verdict for its commit first")
         if not handoff:
             return "NOT_VALID"
         if fields["phase"] == "POST_RUN" and not subject["results"]:
@@ -779,6 +805,11 @@ def archive_search(root: Path, query: str, limit: int = 8) -> list[dict[str, Any
             scored.append({"path": path, "heading": heading, "score": round(score, 3), "snippet": snippet[:240]})
     scored.sort(key=lambda d: -d["score"])
     return scored[:limit]
+
+
+def _sequence(record_id: str) -> int:
+    tail = record_id.rsplit("-", 1)[-1]
+    return int(tail) if tail.isdigit() else -1
 
 
 def _refs_in(value: Any) -> Iterator[str]:

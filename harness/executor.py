@@ -239,6 +239,29 @@ class Executor:
                 print(f"{utc()} tower rotation for {name} failed: {error}", flush=True)
         return rotated
 
+    def cancel_rejected_full_tasks(self) -> list[str]:
+        """Cancel each FULL task without a result that started with pre_run_verdict PENDING when the latest PRE_RUN
+        verdict for its commit is NOT_VALID (D45). Code, not an agent, makes this decision."""
+        cancelled = []
+        for task in self.store.records("task"):
+            fields = task.fields
+            if (fields.get("execution_class") != "FULL" or fields.get("pre_run_verdict") != "PENDING"
+                    or self.store.path_of(f"RESULT-{task.record_id}").exists() or self.store.cancel_of(task.record_id)):
+                continue
+            if self.store.pre_run_state(fields["handoff"], fields["commit"]) != "NOT_VALID":
+                continue
+            text = "---\n" + json.dumps({"kind": "cancel", "task": task.ref,
+                                          "reason": "the latest PRE_RUN verdict for the commit of this FULL task is "
+                                                    "NOT_VALID (D45: the executor cancels it)"}) + "\n---\n"
+            try:
+                record = self.store.publish("cancel", text, "EXECUTOR")
+            except RecordError as error:
+                print(f"{utc()} cannot cancel {task.record_id}: {error}", flush=True)
+                continue
+            print(f"{utc()} cancelled {task.record_id}: NOT_VALID PRE_RUN verdict ({record.ref})", flush=True)
+            cancelled.append(task.record_id)
+        return cancelled
+
     def step(self) -> list[str]:
         """Recover dead workers, then claim and start new tasks. Return started task IDs."""
         started = []
@@ -248,6 +271,7 @@ class Executor:
         for name in self.revive_towers():
             print(f"{utc()} respawned the idle-stopped {name} session", flush=True)
         self.paths.claims.mkdir(parents=True, exist_ok=True)
+        self.cancel_rejected_full_tasks()
         for claim in sorted(self.paths.claims.glob("*.json")):
             data = read_json(claim)
             task_id = data["task_id"]

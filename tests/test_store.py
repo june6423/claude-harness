@@ -165,6 +165,40 @@ class StoreTest(unittest.TestCase):
         wrong_hash = verdict.ref[:-1] + ("0" if verdict.ref[-1] != "0" else "1")
         self.assertRefused("task", edit_json(task, pre_run_verdict=wrong_hash), "SHA-256 does not match")
 
+    def test_full_task_can_start_while_vt_reviews_its_commit(self):
+        from harness.executor import Executor
+        handoff = self.publish_handoff()
+        text = edit_json(fixture("task_transplant_full.json", HANDOFF_REF=handoff.ref, VERDICT_REF="NONE"),
+                         pre_run_verdict="PENDING")
+        pending = edit_json(text, pilot=self.publish_pilot(text))
+        full = self.store.publish("task", pending, "ET")  # D45: after the pilot, before the PRE_RUN verdict
+        executor = Executor(self.store)
+        self.assertEqual(executor.cancel_rejected_full_tasks(), [])
+        # VT gives NOT_VALID for the commit: the executor cancels the FULL task, one time
+        front, body = parse("verdict", fixture("verdict_pre_run.md", HANDOFF_REF=handoff.ref))
+        front["gates"][0]["verdict"] = "INVALID"
+        self.store.publish("verdict", markdown(front, body), "VT")
+        self.assertEqual(executor.cancel_rejected_full_tasks(), [full.record_id])
+        self.assertEqual(self.store.cancel_of(full.record_id).fields["task"], full.ref)
+        self.assertEqual(executor.cancel_rejected_full_tasks(), [])
+        self.assertRefused("task", pending, "the latest PRE_RUN verdict for this commit is NOT_VALID")
+        # a POST_RUN verdict on its result needs a VALID PRE_RUN verdict for the commit
+        result = self.store.publish("result", json.dumps(
+            {"kind": "result", "task": full.ref, "transport": "OK", "preflight": "PASS", "exit_code": 0,
+             "outcome": "PASS", "git": {}, "runtime": {}, "outputs": [], "missing_outputs": [], "started_at": "x",
+             "ended_at": "y", "logs": {}, "message": "NONE"}), "EXECUTOR")
+        post, post_body = parse("verdict", fixture("verdict_pre_run.md", HANDOFF_REF=handoff.ref))
+        post.update(phase="POST_RUN", subject={"commit": COMMIT, "report": "NONE", "results": [result.ref]})
+        self.assertRefused("verdict", markdown(post, post_body), "started before its PRE_RUN review", "VT")
+        # a later VALID verdict for the commit allows a new FULL task with PENDING again
+        self.publish_verdict(handoff)
+        self.store.publish("task", edit_json(pending, output_root="/out/second"), "ET")
+        # the researcher can turn it off
+        config = json.loads((self.root / "config.json").read_text())
+        config.setdefault("limits", {})["full_before_pre_run"] = False
+        (self.root / "config.json").write_text(json.dumps(config))
+        self.assertRefused("task", pending, "needs limits.full_before_pre_run")
+
     def test_verdict_on_promoting_predecessor_is_accepted(self):
         text = fixture("handoff_transplant.md")
         validation = self.store.publish("handoff", edit_markdown(

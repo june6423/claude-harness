@@ -19,6 +19,8 @@ ID_PREFIX = {kind: kind.upper() for kind in KINDS}
 
 EXPERIMENT_RE = re.compile(r"^[A-Z0-9](?:[A-Z0-9-]*[A-Z0-9])?$")
 RECORD_ID_RE = re.compile(r"^(HANDOFF|REPORT|VERDICT|DIRECTIVE|GRANT|REVOKE|CANCEL|TASK|RESULT)-[A-Z0-9][A-Z0-9-]*$")
+# The pre_run_verdict of a FULL task that starts while VT reviews the same commit (D45, 2026-12-11).
+PENDING = "PENDING"
 REF_RE = re.compile(r"^(?P<id>[A-Z]+-[A-Z0-9-]+)@sha256:(?P<sha>[0-9a-f]{64})$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 GATE_ID_RE = re.compile(r"^G[0-9]+$")
@@ -320,7 +322,8 @@ def validate_task(fields: dict[str, Any], body: str = "") -> list[str]:
     c.pattern("commit", COMMIT_RE, "a full 40-character commit SHA", allow_none=True)
     c.text("instructions", allow_none=True)
     c.integer("timeout_seconds", 1, MAX_TIMEOUT_SECONDS)
-    c.ref("pre_run_verdict", allow_none=True)
+    if fields.get("pre_run_verdict") != PENDING:
+        c.ref("pre_run_verdict", allow_none=True)
     c.ref("directive", allow_none=True)
     c.ref("pilot", allow_none=True)
 
